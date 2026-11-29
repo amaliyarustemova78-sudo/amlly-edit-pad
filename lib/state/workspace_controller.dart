@@ -288,15 +288,8 @@ class WorkspaceController extends ChangeNotifier {
     }
     if (target == null || ms - target.startMs < 40 || target.endMs - ms < 40) return false;
     _record();
-    final cut = target.inMs + (ms - target.startMs);
-    final second = TimelineClip(
-      id: 'k${_newId()}',
-      assetId: target.assetId,
-      track: target.track,
-      startMs: ms,
-      inMs: cut,
-      outMs: target.outMs,
-    );
+    final cut = target.sourceAt(ms);
+    final second = target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut);
     target.outMs = cut;
     _doc.clips.insert(_doc.clips.indexOf(target) + 1, second);
     _selectOnly(second.id);
@@ -494,10 +487,10 @@ class WorkspaceController extends ChangeNotifier {
   void _splitTrackAt(int track, int ms) {
     final target = clipAt(track, ms);
     if (target == null || ms <= target.startMs || ms >= target.endMs) return;
-    final cut = target.inMs + (ms - target.startMs);
+    final cut = target.sourceAt(ms);
     _doc.clips.insert(
       _doc.clips.indexOf(target) + 1,
-      TimelineClip(id: 'k${_newId()}', assetId: target.assetId, track: track, startMs: ms, inMs: cut, outMs: target.outMs),
+      target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut),
     );
     target.outMs = cut;
   }
@@ -537,16 +530,84 @@ class WorkspaceController extends ChangeNotifier {
     final int delta;
     if (head) {
       delta = ms - clip.startMs;
-      clip.inMs += delta;
+      clip.inMs = clip.sourceAt(ms);
     } else {
       delta = clip.endMs - ms;
-      clip.outMs -= delta;
+      clip.outMs = clip.sourceAt(ms);
     }
     for (final c in _doc.clips) {
       if (!identical(c, clip) && c.track == clip.track && c.startMs >= oldEnd) c.startMs -= delta;
     }
     if (head) setPlayhead(clip.startMs);
     _selectOnly(clip.id);
+    _changed();
+    return true;
+  }
+
+  // ---------------- Ses ve hız ----------------
+
+  /// Denetçideki ayarların uygulanacağı klipler: seçim, yoksa birincil seçili klip.
+  List<TimelineClip> get _editTargets {
+    final ids = _clipSel.isNotEmpty ? _clipSel : <String>{if (_selectedClipId != null) _selectedClipId!};
+    return _doc.clips.where((c) => ids.contains(c.id)).toList();
+  }
+
+  /// Kaydırıcı sürüklenmeye başlarken bir kez çağrılır (geri al için tek adım).
+  void beginClipEdit() => _record();
+
+  void setClipVolume(double volume, {bool record = false}) {
+    final targets = _editTargets;
+    if (targets.isEmpty) return;
+    if (record) _record();
+    for (final c in targets) {
+      c.volume = volume.clamp(0.0, 2.0).toDouble();
+      if (volume > 0) c.muted = false;
+    }
+    _notify();
+  }
+
+  void endClipEdit() => _changed();
+
+  void setClipMuted(bool muted) {
+    final targets = _editTargets;
+    if (targets.isEmpty) return;
+    _record();
+    for (final c in targets) {
+      c.muted = muted;
+    }
+    _changed();
+  }
+
+  /// Hızı değiştirir; klip uzayıp kısalınca aynı kanaldaki sonraki klipler kaydırılır (ripple).
+  void setClipSpeed(double speed) {
+    final targets = _editTargets..sort((a, b) => b.startMs.compareTo(a.startMs));
+    if (targets.isEmpty) return;
+    _record();
+    for (final c in targets) {
+      final oldEnd = c.endMs;
+      c.speed = speed.clamp(0.1, 16.0).toDouble();
+      final delta = c.endMs - oldEnd;
+      if (delta == 0) continue;
+      for (final other in _doc.clips) {
+        if (!identical(other, c) && other.track == c.track && other.startMs >= oldEnd) other.startMs += delta;
+      }
+    }
+    _changed();
+  }
+
+  /// Klibin sesini A1'e ayrı bir ses klibi olarak çıkarır ve görüntüdeki sesi kapatır.
+  bool detachAudio() {
+    final targets = _editTargets.where((c) => c.track == TimelineClip.videoTrack).toList();
+    final usable = targets.where((c) => _find(c.assetId)?.hasAudio ?? false).toList();
+    if (usable.isEmpty) return false;
+    _record();
+    for (final c in usable) {
+      final copy = c.copyWith(id: 'k${_newId()}');
+      copy.track = TimelineClip.audioTrack;
+      copy.startMs = _freeSlot(TimelineClip.audioTrack, c.startMs, c.durationMs);
+      _doc.clips.add(copy);
+      c.muted = true;
+    }
     _changed();
     return true;
   }
@@ -625,20 +686,22 @@ class WorkspaceController extends ChangeNotifier {
     if (clip == null) return;
     final asset = _find(clip.assetId);
     final sourceMax = asset == null || asset.kind == MediaKind.image ? 1 << 30 : (asset.durationMs ?? _trimOut);
-    const minLen = 100;
+    final sp = clip.speed;
+    final minSource = (100 * sp).round();
     if (head) {
-      final lowest = math.max(0, _trimIn - (_trimStart - _dragMin));
-      var newIn = _trimIn + deltaMs;
-      newIn = _snapEdge(_trimStart + (newIn - _trimIn), clip) - _trimStart + _trimIn;
-      newIn = newIn.clamp(lowest, _trimOut - minLen).toInt();
+      final start = _snapEdge(_trimStart + deltaMs, clip);
+      var newIn = _trimIn + ((start - _trimStart) * sp).round();
+      final lowest = math.max(0, _trimIn - ((_trimStart - _dragMin) * sp).round());
+      newIn = newIn.clamp(lowest, _trimOut - minSource).toInt();
       clip.inMs = newIn;
-      clip.startMs = _trimStart + (newIn - _trimIn);
+      clip.startMs = _trimStart + ((newIn - _trimIn) / sp).round();
     } else {
-      final end0 = _trimStart + (_trimOut - _trimIn);
-      final room = _dragMax == null ? 1 << 30 : _dragMax! - end0;
-      var newOut = _trimOut + deltaMs;
-      newOut = _snapEdge(_trimStart + (newOut - _trimIn), clip) - _trimStart + _trimIn;
-      newOut = newOut.clamp(_trimIn + minLen, math.min(sourceMax, _trimOut + room)).toInt();
+      final end0 = _trimStart + ((_trimOut - _trimIn) / sp).round();
+      var end = _snapEdge(end0 + deltaMs, clip);
+      final max = _dragMax;
+      if (max != null && end > max) end = max;
+      var newOut = _trimIn + ((end - _trimStart) * sp).round();
+      newOut = newOut.clamp(_trimIn + minSource, math.max(_trimIn + minSource, sourceMax)).toInt();
       clip.outMs = newOut;
     }
     _notify();

@@ -16,6 +16,9 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
@@ -83,7 +86,7 @@ class TimelineExporter(
                 "gap" -> imageItem(Uri.fromFile(black), "image/png", seg.long("durationMs"), fps, effects)
                 "image" -> imageItem(Uri.parse(seg["uri"] as String), seg["mime"] as? String ?: "image/jpeg",
                     seg.long("durationMs"), fps, effects)
-                else -> EditedMediaItem.Builder(clipItem(seg)).setEffects(effects).build()
+                else -> editedClip(seg, videoEffects, removeVideo = false)
             }
         }
         val sequences = mutableListOf(
@@ -97,7 +100,7 @@ class TimelineExporter(
                 if (seg["type"] == "gap") {
                     builder.addGap(seg.long("durationMs") * 1000L)
                 } else {
-                    builder.addItem(EditedMediaItem.Builder(clipItem(seg)).setRemoveVideo(true).build())
+                    builder.addItem(editedClip(seg, emptyList(), removeVideo = true))
                 }
             }
             sequences.add(builder.build())
@@ -226,6 +229,31 @@ class TimelineExporter(
                 .build()
         )
         return builder.build()
+    }
+
+    /** Klibe hız, ses seviyesi ve sessizlik ayarlarını uygular. */
+    private fun editedClip(seg: Map<String, Any?>, videoEffects: List<Effect>, removeVideo: Boolean): EditedMediaItem {
+        val speed = (seg["speed"] as? Number)?.toFloat() ?: 1f
+        val volume = (seg["volume"] as? Number)?.toFloat() ?: 1f
+        val muted = seg["muted"] == true
+        val audioProcessors = mutableListOf<AudioProcessor>()
+        if (!muted && kotlin.math.abs(volume - 1f) > 0.01f) {
+            val mixer = ChannelMixingAudioProcessor()
+            mixer.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(1, 1).scaleBy(volume))
+            mixer.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(2, 2).scaleBy(volume))
+            audioProcessors.add(mixer)
+        }
+        val builder = EditedMediaItem.Builder(clipItem(seg))
+            .setEffects(Effects(audioProcessors, videoEffects))
+        if (removeVideo) builder.setRemoveVideo(true)
+        if (muted && !removeVideo) builder.setRemoveAudio(true)
+        if (kotlin.math.abs(speed - 1f) > 0.001f) builder.setSpeed(ConstantSpeed(speed))
+        return builder.build()
+    }
+
+    private class ConstantSpeed(private val speed: Float) : SpeedProvider {
+        override fun getSpeed(timeUs: Long): Float = speed
+        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
     }
 
     private fun imageItem(uri: Uri, mime: String, durationMs: Long, fps: Float, effects: Effects): EditedMediaItem {

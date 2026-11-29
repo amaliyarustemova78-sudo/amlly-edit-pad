@@ -295,7 +295,7 @@ class PlaybackController extends ChangeNotifier {
     final c = slot.ctrl;
     if (c != null && clip != null && c.value.isInitialized && c.value.isPlaying) {
       final pos = c.value.position.inMilliseconds;
-      ph = clip.startMs + (pos - clip.inMs);
+      ph = clip.startMs + ((pos - clip.inMs) / clip.speed).round();
       if (pos >= clip.outMs - 15) ph = clip.endMs;
     } else {
       ph += (dt * _rate).round();
@@ -357,7 +357,10 @@ class PlaybackController extends ChangeNotifier {
       programError = null;
       _notify();
     }
-    final target = clip.inMs + (w.playhead.value - clip.startMs);
+    final target = clip.sourceAt(w.playhead.value);
+    final speed = (_rate > 0 ? _rate : 1) * clip.speed;
+    final volume = clip.muted ? 0.0 : clip.volume.clamp(0.0, 1.0).toDouble();
+    if (ctrl.value.volume != volume) await ctrl.setVolume(volume);
     if (slot.clipId != clip.id || !identical(slot.ctrl, ctrl)) {
       final old = slot.ctrl;
       if (old != null && !identical(old, ctrl)) await old.pause();
@@ -365,7 +368,7 @@ class PlaybackController extends ChangeNotifier {
       slot.ctrl = ctrl;
       await ctrl.seekTo(Duration(milliseconds: target));
       if (_playing && _rate > 0) {
-        await ctrl.setPlaybackSpeed(_rate);
+        await ctrl.setPlaybackSpeed(speed);
         await ctrl.play();
       } else {
         await ctrl.pause();
@@ -375,9 +378,9 @@ class PlaybackController extends ChangeNotifier {
     }
     final pos = ctrl.value.position.inMilliseconds;
     if (_playing && _rate > 0) {
-      if (ctrl.value.playbackSpeed != _rate) await ctrl.setPlaybackSpeed(_rate);
+      if (ctrl.value.playbackSpeed != speed) await ctrl.setPlaybackSpeed(speed);
       if (!ctrl.value.isPlaying) await ctrl.play();
-      if ((pos - target).abs() > 400 * _rate) await ctrl.seekTo(Duration(milliseconds: target));
+      if ((pos - target).abs() > 400 * speed) await ctrl.seekTo(Duration(milliseconds: target));
     } else {
       if (ctrl.value.isPlaying) await ctrl.pause();
       if ((pos - target).abs() > 30) await ctrl.seekTo(Duration(milliseconds: target));

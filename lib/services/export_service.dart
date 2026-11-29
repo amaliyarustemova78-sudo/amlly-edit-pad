@@ -68,12 +68,21 @@ List<Map<String, Object?>> buildSegments({
     final end = c.endMs > toMs ? toMs : c.endMs;
     if (end - start < 20) continue;
     gap(start);
-    final inMs = c.inMs + (start - c.startMs);
-    final outMs = inMs + (end - start);
     if (asset.kind == MediaKind.image) {
       out.add({'type': 'image', 'uri': asset.uri, 'mime': asset.mime, 'durationMs': end - start});
+    } else if (track == TimelineClip.audioTrack && (c.muted || c.volume <= 0)) {
+      out.add({'type': 'gap', 'durationMs': end - start});
     } else {
-      out.add({'type': 'clip', 'uri': asset.uri, 'mime': asset.mime, 'inMs': inMs, 'outMs': outMs});
+      out.add({
+        'type': 'clip',
+        'uri': asset.uri,
+        'mime': asset.mime,
+        'inMs': c.sourceAt(start),
+        'outMs': c.sourceAt(end),
+        'speed': c.speed,
+        'volume': c.volume,
+        'muted': c.muted || c.volume <= 0,
+      });
     }
     cursor = end;
   }

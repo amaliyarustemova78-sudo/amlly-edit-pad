@@ -343,11 +343,18 @@ class _TimelinePanelState extends State<TimelinePanel> {
                     style: const TextStyle(fontSize: 11, color: AppColors.textPrimary),
                   ),
                   Text(
-                    formatDuration(clip.durationMs),
+                    [
+                      formatDuration(clip.durationMs),
+                      if ((clip.speed - 1).abs() > 0.001) '${clip.speed.toString().replaceAll('.', ',')}x',
+                      if (clip.muted) 'sessiz' else if ((clip.volume - 1).abs() > 0.01) '%${(clip.volume * 100).round()}',
+                    ].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.clip,
                     softWrap: false,
-                    style: const TextStyle(fontSize: 10, color: AppColors.textSecondary),
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: (clip.speed - 1).abs() > 0.001 || clip.muted ? AppColors.warn : AppColors.textSecondary,
+                    ),
                   ),
                 ],
               ),

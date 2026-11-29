@@ -93,7 +93,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
         LogicalKeyboardKey.keyC: _copy,
         LogicalKeyboardKey.keyX: _cut,
         LogicalKeyboardKey.keyV: _paste,
-        LogicalKeyboardKey.keyD: _duplicate,
+        LogicalKeyboardKey.keyD: shift ? _detachAudio : _duplicate,
+        LogicalKeyboardKey.bracketLeft: () => _changeSpeed(-1),
+        LogicalKeyboardKey.bracketRight: () => _changeSpeed(1),
         LogicalKeyboardKey.keyA: _selectAll,
         LogicalKeyboardKey.keyS: _saveNow,
         LogicalKeyboardKey.equal: () => c.zoom(1.5),
@@ -131,7 +133,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
       LogicalKeyboardKey.quote: () => _removeRange(ripple: true),
       LogicalKeyboardKey.keyQ: () => _rippleTrim(head: true),
       LogicalKeyboardKey.keyW: () => _rippleTrim(head: false),
-      LogicalKeyboardKey.keyS: _toggleSnap,
+      LogicalKeyboardKey.keyS: shift ? _toggleMute : _toggleSnap,
       LogicalKeyboardKey.keyM: shift ? () => _jumpMarker(forward: true) : c.toggleMarker,
       LogicalKeyboardKey.equal: () => c.zoom(1.5),
       LogicalKeyboardKey.numpadAdd: () => c.zoom(1.5),
@@ -239,6 +241,35 @@ class _WorkspacePageState extends State<WorkspacePage> {
     }
   }
 
+  void _toggleMute() {
+    final clip = c.selectedClip;
+    if (clip == null) {
+      _toast('Önce bir klip seç');
+      return;
+    }
+    c.setClipMuted(!clip.muted);
+  }
+
+  void _detachAudio() {
+    _playback.pause();
+    if (!c.detachAudio()) _toast('Seçili görüntü klibinde ayrılacak ses yok');
+  }
+
+  void _changeSpeed(int direction) {
+    final clip = c.selectedClip;
+    if (clip == null) {
+      _toast('Önce bir klip seç');
+      return;
+    }
+    const steps = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
+    var i = steps.indexWhere((v) => v >= clip.speed - 0.001);
+    if (i < 0) i = steps.length - 1;
+    final next = steps[(i + direction).clamp(0, steps.length - 1)];
+    _playback.pause();
+    c.setClipSpeed(next);
+    _toast('Hız: ${next.toString().replaceAll('.', ',')}x');
+  }
+
   void _toggleSnap() {
     c.toggleSnapping();
     _toast(c.snapping ? 'Mıknatıs açık' : 'Mıknatıs kapalı');
@@ -315,6 +346,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 item(Icons.control_point_duplicate, 'Çoğalt', 'Ctrl+D', _duplicate),
                 item(Icons.select_all, 'Tümünü seç', 'Ctrl+A', _selectAll),
                 item(Icons.crop, 'Klibi giriş/çıkış olarak işaretle', 'X', _markClip),
+                item(Icons.volume_off_outlined, 'Sesi kapat / aç', 'Shift+S', _toggleMute),
+                item(Icons.call_split, 'Sesi ayır (A1\'e)', 'Ctrl+Shift+D', _detachAudio),
                 item(Icons.delete_outline, 'Sil', 'Delete', () => _deleteSelection(), danger: true),
                 item(Icons.delete_sweep_outlined, 'Sil ve boşluğu kapat', 'Shift+Delete',
                     () => _deleteSelection(ripple: true),
@@ -749,6 +782,9 @@ class _ShortcutsDialog extends StatelessWidget {
       ('Delete', 'Seçiliyi sil'),
       ('Shift + Delete', 'Sil ve boşluğu kapat'),
       ('S', 'Mıknatıs aç / kapat'),
+      ('Shift + S', 'Seçili klibin sesini kapat / aç'),
+      ('Ctrl + [ / ]', 'Klibi yavaşlat / hızlandır'),
+      ('Ctrl + Shift + D', 'Sesi ayır (A1 kanalına)'),
     ]),
     ('Düzen', [
       ('Ctrl + C / X / V', 'Kopyala / kes / yapıştır'),

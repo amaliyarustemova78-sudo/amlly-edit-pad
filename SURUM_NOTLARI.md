@@ -1,12 +1,10 @@
-## AmllyEdit Pad v0.4.0: Dışa aktarma
+## AmllyEdit Pad v0.5.0: Ses ve hız
 
-**Yenilik: kurguyu MP4 olarak kaydet**
-- Üst çubuktaki **Dışa aktar** düğmesi ya da **Ctrl+E**.
-- **Çözünürlük:** 720p, 1080p, 2K veya 4K. Projenin en-boy oranına (16:9, 9:16, 1:1…) göre otomatik hesaplanır.
-- **Kare hızı:** 24, 25, 30, 50 veya 60. Kliplerinin kare hızına göre otomatik önerilir.
-- **Kalite:** Küçük dosya, dengeli veya yüksek. Bit hızı ve tahmini dosya boyutu önceden gösterilir.
-- **Yalnızca I/O aralığı:** Programda giriş-çıkış işaretlediysen yalnızca o bölümü dışa aktarabilirsin.
-- **İlerleme:** Yüzde ve kalan süre görünür, istersen iptal edebilirsin. Dışa aktarma sürerken ekran kapanmaz.
-- **Sonuç:** Video **Galeri > Filmler > AmllyEdit** klasörüne kaydedilir. Doğrudan **Aç** ya da **Paylaş** (WhatsApp, Instagram vb.).
-
-Kanaldaki boşluklar videoda siyah, seste sessizlik olarak çıkar. A1'deki müzik, videonun kendi sesiyle karıştırılır. Video H.264, ses AAC olarak kodlanır; her yerde oynar.
+**Yenilikler** (zaman çizelgesinde bir klip seç; ayarlar Denetçi panelinde)
+- **Ses seviyesi:** Klip başına %0–200. %100'ün üstü dışa aktarmada uygulanır.
+- **Sesi kapat:** Hoparlör düğmesi ya da **Shift+S**.
+- **Hız:** 0,25x – 4x arası yavaş ya da hızlı çekim, kısayolu **Ctrl+[ / Ctrl+]**. Klibin süresi hıza göre değişir ve sonraki klipler kendiliğinden kayar.
+- **Sesi ayır (Ctrl+Shift+D):** Videonun sesini A1 kanalına ayrı bir klip olarak çıkarır, görüntüdeki sesi kapatır. Böylece sesi görüntüden bağımsız kesip taşıyabilirsin.
+- **Çoklu seçim:** Birden fazla klip seçiliyse ayarlar hepsine birlikte uygulanır.
+- Zaman çizelgesindeki klipler hız, sessiz ve ses seviyesi bilgisini gösterir.
+- Önizleme ve dışa aktarma aynı ayarları kullanır.

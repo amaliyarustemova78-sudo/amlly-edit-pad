@@ -104,4 +104,14 @@ void main() {
       expect(part.last['outMs'], 3000);
     });
   });
+
+  test('hız süreyi değiştirir', () {
+    final c = TimelineClip(id: 'x', assetId: 'a', track: 0, startMs: 1000, inMs: 0, outMs: 4000, speed: 2);
+    expect(c.durationMs, 2000);
+    expect(c.endMs, 3000);
+    expect(c.sourceAt(2000), 2000);
+    final back = TimelineClip.fromJson(c.toJson());
+    expect(back.speed, 2);
+    expect(back.volume, 1);
+  });
 }

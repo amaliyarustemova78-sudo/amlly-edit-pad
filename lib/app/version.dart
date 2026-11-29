@@ -1,2 +1,2 @@
 const String kAppName = 'AmllyEdit Pad';
-const String kAppVersion = '0.4.0';
+const String kAppVersion = '0.5.0';

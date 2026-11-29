@@ -70,6 +70,8 @@ class InspectorPanel extends StatelessWidget {
             _Row('Kaynak giriş', formatTimecode(controller.selectedClip!.inMs, fps: a.frameRate ?? 30)),
             _Row('Kaynak çıkış', formatTimecode(controller.selectedClip!.outMs, fps: a.frameRate ?? 30)),
           ]),
+        if (controller.focus == FocusArea.timeline && controller.selectedClip != null)
+          _ClipControls(controller: controller),
         _Section('Dosya', [
           _Row('Tür', mediaKindLabel(a.kind)),
           _Row('Boyut', formatBytes(a.sizeBytes)),
@@ -188,6 +190,99 @@ class _Row extends StatelessWidget {
           ),
           Expanded(
             child: Text(value, style: const TextStyle(fontSize: 12, color: AppColors.textPrimary)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+const List<double> _speeds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
+
+String speedLabel(double v) {
+  final text = v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
+  return '${text.replaceAll('.', ',')}x';
+}
+
+/// Seçili klip(ler) için ses seviyesi, sessiz ve hız ayarları.
+class _ClipControls extends StatelessWidget {
+  const _ClipControls({required this.controller});
+
+  final WorkspaceController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final clip = controller.selectedClip!;
+    final count = controller.selectedClipIds.length;
+    final volumePct = (clip.muted ? 0 : clip.volume * 100).round();
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(count > 1 ? 'SES VE HIZ  ($count klip)' : 'SES VE HIZ',
+              style: const TextStyle(
+                  fontSize: 10.5, letterSpacing: 0.8, color: AppColors.textDisabled, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              IconButton(
+                tooltip: clip.muted ? 'Sesi aç' : 'Sesi kapat',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => controller.setClipMuted(!clip.muted),
+                icon: Icon(
+                  clip.muted || clip.volume == 0 ? Icons.volume_off : Icons.volume_up,
+                  size: 18,
+                  color: clip.muted ? AppColors.danger : AppColors.textSecondary,
+                ),
+              ),
+              Expanded(
+                child: Slider(
+                  value: clip.muted ? 0 : clip.volume.clamp(0.0, 2.0).toDouble(),
+                  max: 2,
+                  divisions: 40,
+                  onChangeStart: (_) => controller.beginClipEdit(),
+                  onChanged: (v) => controller.setClipVolume(v),
+                  onChangeEnd: (_) => controller.endClipEdit(),
+                ),
+              ),
+              SizedBox(
+                width: 44,
+                child: Text('%$volumePct',
+                    textAlign: TextAlign.right,
+                    style: TextStyle(
+                        fontSize: 12, color: volumePct > 100 ? AppColors.warn : AppColors.textPrimary)),
+              ),
+            ],
+          ),
+          if (volumePct > 100)
+            const Padding(
+              padding: EdgeInsets.only(left: 8, bottom: 4),
+              child: Text('Önizleme en fazla %100 çalar; yükseltme dışa aktarmada uygulanır.',
+                  style: TextStyle(fontSize: 10.5, color: AppColors.textDisabled)),
+            ),
+          const SizedBox(height: 6),
+          const Text('Hız', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              for (final v in _speeds)
+                ChoiceChip(
+                  label: Text(speedLabel(v), style: const TextStyle(fontSize: 11.5)),
+                  selected: (clip.speed - v).abs() < 0.001,
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => controller.setClipSpeed(v),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Hız değişince klibin süresi değişir; sonraki klipler kendiliğinden kayar. Yavaş çekimde ses de yavaşlar.',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
       ),
