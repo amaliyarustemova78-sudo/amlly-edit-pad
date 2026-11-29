@@ -60,21 +60,7 @@ jobs:
             rm -rf android
             cp -r "$RUNNER_TEMP/iskelet/android" android
             cp -r "$RUNNER_TEMP/ozel/." android/
-            # Disa aktarma motoru (Media3 Transformer). Surum, video_player'in kullandigi ExoPlayer ile ayni tutulur.
-            cat >> android/app/build.gradle.kts <<'GRADLE'
-
-            val media3Version = "1.9.2"
-            dependencies {
-                implementation("androidx.media3:media3-transformer:$media3Version")
-                implementation("androidx.media3:media3-effect:$media3Version")
-                implementation("androidx.media3:media3-common:$media3Version")
-            }
-            configurations.all {
-                resolutionStrategy.eachDependency {
-                    if (requested.group == "androidx.media3") useVersion(media3Version)
-                }
-            }
-            GRADLE
+            cat android/amlly-bagimliliklar.gradle.kts >> android/app/build.gradle.kts
             sed -i -E 's/minSdk = flutter\.minSdkVersion/minSdk = 24/' android/app/build.gradle.kts
             tail -20 android/app/build.gradle.kts
             find android/app/src/main -name 'MainActivity*' -print
