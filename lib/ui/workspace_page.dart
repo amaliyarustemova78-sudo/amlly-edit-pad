@@ -7,6 +7,7 @@ import '../app/theme.dart';
 import '../app/version.dart';
 import '../state/playback_controller.dart';
 import '../state/workspace_controller.dart';
+import 'export_dialog.dart';
 import 'panels/inspector_panel.dart';
 import 'panels/media_panel.dart';
 import 'panels/preview_panel.dart';
@@ -98,6 +99,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
         LogicalKeyboardKey.equal: () => c.zoom(1.5),
         LogicalKeyboardKey.minus: () => c.zoom(1 / 1.5),
         LogicalKeyboardKey.keyM: () => _jumpMarker(forward: false),
+        LogicalKeyboardKey.keyE: _export,
       };
       final action = map[key];
       if (action == null) return false;
@@ -325,6 +327,21 @@ class _WorkspacePageState extends State<WorkspacePage> {
     );
   }
 
+  Future<void> _export() async {
+    _playback.pause();
+    if (c.clips.isEmpty) {
+      _toast('Dışa aktarmak için önce zaman çizelgesine klip ekle');
+      return;
+    }
+    await c.flushNow();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ExportDialog(controller: c),
+    );
+  }
+
   void _showShortcuts() {
     showDialog<void>(context: context, builder: (_) => const _ShortcutsDialog());
   }
@@ -463,6 +480,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     onRedo: _redo,
                     onExit: _confirmExit,
                     onShortcuts: _showShortcuts,
+                    onExport: _export,
                   ),
                   Expanded(
                     child: Padding(
@@ -542,7 +560,10 @@ class _TopBar extends StatelessWidget {
     required this.onRedo,
     required this.onExit,
     required this.onShortcuts,
+    required this.onExport,
   });
+
+  final VoidCallback onExport;
 
   final VoidCallback onShortcuts;
 
@@ -649,9 +670,12 @@ class _TopBar extends StatelessWidget {
               ),
               onPressed: c.resetLayout,
             ),
-            const ToolButton(
-              icon: Icons.ios_share,
-              tip: TipData('Dışa aktar', 'Kurguyu video dosyası olarak kaydeder. v0.4 sürümünde gelecek.', shortcut: 'Ctrl+M'),
+            const SizedBox(width: 6),
+            FilledButton.tonalIcon(
+              onPressed: c.clips.isEmpty ? null : onExport,
+              icon: const Icon(Icons.ios_share, size: 16),
+              label: const Text('Dışa aktar'),
+              style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
             ),
           ],
         ),
@@ -740,6 +764,7 @@ class _ShortcutsDialog extends StatelessWidget {
       ('\\', 'Kurguyu ekrana sığdır'),
       ('Ctrl + I', 'Medya içe aktar'),
       ('Ctrl + S', 'Hemen kaydet'),
+      ('Ctrl + E', 'Dışa aktar (MP4)'),
       ('F1 veya /', 'Bu liste'),
     ]),
   ];

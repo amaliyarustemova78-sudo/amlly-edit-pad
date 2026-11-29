@@ -1,0 +1,259 @@
+package com.amllystudio.amlly_edit_pad
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.Effect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.Presentation
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Zaman çizelgesini Media3 Transformer ile H.264/AAC MP4 dosyasına dönüştürür
+ * ve sonucu Galeri > Filmler/AmllyEdit klasörüne kaydeder.
+ *
+ * Görüntü kanalı (V1) tek dizi olur; boşluklar siyah kareyle doldurulur.
+ * Ses kanalı (A1) ikinci, yalnızca sesli bir dizi olarak karıştırılır.
+ */
+@OptIn(markerClass = [UnstableApi::class])
+class TimelineExporter(
+    private val context: Context,
+    private val onProgress: (Int) -> Unit,
+    private val onDone: (Map<String, Any?>) -> Unit,
+    private val onFail: (String) -> Unit,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var transformer: Transformer? = null
+    private var outFile: File? = null
+    private var fileName = "AmllyEdit.mp4"
+    private var cancelled = false
+
+    val isRunning: Boolean get() = transformer != null
+
+    fun start(spec: Map<String, Any?>) {
+        cancelled = false
+        val width = (spec["width"] as Number).toInt()
+        val height = (spec["height"] as Number).toInt()
+        val fps = (spec["fps"] as Number).toFloat()
+        val bitrate = (spec["bitrate"] as Number).toInt()
+        fileName = sanitize(spec["fileName"] as? String ?: "AmllyEdit") + ".mp4"
+
+        @Suppress("UNCHECKED_CAST")
+        val video = spec["video"] as List<Map<String, Any?>>
+        @Suppress("UNCHECKED_CAST")
+        val audio = (spec["audio"] as? List<Map<String, Any?>>) ?: emptyList()
+        if (video.isEmpty()) {
+            onFail("Görüntü kanalında (V1) klip yok")
+            return
+        }
+
+        val videoEffects: List<Effect> = listOf(
+            Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT),
+            FrameDropEffect.createDefaultFrameDropEffect(fps),
+        )
+        val effects = Effects(emptyList<AudioProcessor>(), videoEffects)
+        val black = blackFrame()
+
+        val videoItems = video.map { seg ->
+            when (seg["type"]) {
+                "gap" -> imageItem(Uri.fromFile(black), "image/png", seg.long("durationMs"), fps, effects)
+                "image" -> imageItem(Uri.parse(seg["uri"] as String), seg["mime"] as? String ?: "image/jpeg",
+                    seg.long("durationMs"), fps, effects)
+                else -> EditedMediaItem.Builder(clipItem(seg)).setEffects(effects).build()
+            }
+        }
+        val sequences = mutableListOf(
+            EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
+                .addItems(videoItems)
+                .build()
+        )
+        if (audio.any { it["type"] != "gap" }) {
+            val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+            for (seg in audio) {
+                if (seg["type"] == "gap") {
+                    builder.addGap(seg.long("durationMs") * 1000L)
+                } else {
+                    builder.addItem(EditedMediaItem.Builder(clipItem(seg)).setRemoveVideo(true).build())
+                }
+            }
+            sequences.add(builder.build())
+        }
+        val composition = Composition.Builder(sequences).build()
+
+        val encoder = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+            .setEnableFallback(true)
+            .build()
+
+        val target = File(context.cacheDir, "disa_aktarim_${System.currentTimeMillis()}.mp4")
+        outFile = target
+        val t = Transformer.Builder(context)
+            .setVideoMimeType(MimeTypes.VIDEO_H264)
+            .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoder)
+            .addListener(object : Transformer.Listener {
+                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                    finishSuccess(target, exportResult)
+                }
+
+                override fun onError(
+                    composition: Composition,
+                    exportResult: ExportResult,
+                    exportException: ExportException,
+                ) {
+                    stopPolling()
+                    transformer = null
+                    target.delete()
+                    if (!cancelled) {
+                        onFail("${exportException.errorCodeName}: ${exportException.message ?: ""}".trim())
+                    }
+                }
+            })
+            .build()
+        transformer = t
+        t.start(composition, target.absolutePath)
+        poll()
+    }
+
+    fun cancel() {
+        cancelled = true
+        transformer?.cancel()
+        transformer = null
+        stopPolling()
+        outFile?.delete()
+    }
+
+    private val progressHolder = ProgressHolder()
+    private val pollTask = object : Runnable {
+        override fun run() {
+            val t = transformer ?: return
+            if (t.getProgress(progressHolder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                onProgress(progressHolder.progress)
+            }
+            handler.postDelayed(this, 300)
+        }
+    }
+
+    private fun poll() {
+        handler.removeCallbacks(pollTask)
+        handler.postDelayed(pollTask, 300)
+    }
+
+    private fun stopPolling() = handler.removeCallbacks(pollTask)
+
+    private fun finishSuccess(file: File, result: ExportResult) {
+        stopPolling()
+        transformer = null
+        onProgress(100)
+        Thread {
+            try {
+                val saved = saveToGallery(file)
+                handler.post {
+                    onDone(
+                        hashMapOf(
+                            "uri" to saved.toString(),
+                            "name" to fileName,
+                            "sizeBytes" to result.fileSizeBytes,
+                            "durationMs" to result.approximateDurationMs,
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                handler.post { onFail("Kaydedilemedi: ${e.message}") }
+            } finally {
+                file.delete()
+            }
+        }.start()
+    }
+
+    private fun saveToGallery(file: File): Uri {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/AmllyEdit")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Galeri kaydı oluşturulamadı")
+            resolver.openOutputStream(uri).use { out ->
+                requireNotNull(out) { "Galeri dosyası açılamadı" }
+                file.inputStream().use { it.copyTo(out) }
+            }
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        }
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "AmllyEdit").apply { mkdirs() }
+        val dest = File(dir, fileName)
+        file.copyTo(dest, overwrite = true)
+        return Uri.fromFile(dest)
+    }
+
+    private fun clipItem(seg: Map<String, Any?>): MediaItem {
+        val builder = MediaItem.Builder().setUri(Uri.parse(seg["uri"] as String))
+        (seg["mime"] as? String)?.let { if (it.isNotEmpty()) builder.setMimeType(it) }
+        builder.setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(seg.long("inMs"))
+                .setEndPositionMs(seg.long("outMs"))
+                .build()
+        )
+        return builder.build()
+    }
+
+    private fun imageItem(uri: Uri, mime: String, durationMs: Long, fps: Float, effects: Effects): EditedMediaItem {
+        val item = MediaItem.Builder()
+            .setUri(uri)
+            .setMimeType(mime)
+            .setImageDurationMs(maxOf(1L, durationMs))
+            .build()
+        return EditedMediaItem.Builder(item)
+            .setFrameRate(maxOf(1, fps.toInt()))
+            .setEffects(effects)
+            .build()
+    }
+
+    private fun blackFrame(): File {
+        val file = File(context.cacheDir, "siyah_kare.png")
+        if (file.exists()) return file
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.BLACK)
+        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        return file
+    }
+
+    private fun sanitize(name: String): String {
+        val cleaned = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+        return if (cleaned.isEmpty()) "AmllyEdit" else cleaned.take(80)
+    }
+
+    private fun Map<String, Any?>.long(key: String): Long = (this[key] as? Number)?.toLong() ?: 0L
+}

@@ -4,6 +4,7 @@ import 'package:amlly_edit_pad/core/format.dart';
 import 'package:amlly_edit_pad/models/media_asset.dart';
 import 'package:amlly_edit_pad/models/project_doc.dart';
 import 'package:amlly_edit_pad/models/timeline_clip.dart';
+import 'package:amlly_edit_pad/services/export_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -76,6 +77,31 @@ void main() {
       expect(mediaKindFrom('video/mp4', 'a'), MediaKind.video);
       expect(mediaKindFrom(null, 'muzik.MP3'), MediaKind.audio);
       expect(mediaKindFrom('', 'foto.jpeg'), MediaKind.image);
+    });
+  });
+
+  group('Dışa aktarma', () {
+    test('çıkış boyutu', () {
+      expect(outputSize('16:9', 1080), (1920, 1080));
+      expect(outputSize('9:16', 1080), (1080, 1920));
+      expect(outputSize('1:1', 720), (720, 720));
+    });
+
+    test('parçalar ve boşluklar', () {
+      final asset = MediaAsset(
+        id: 'a', uri: 'content://v', name: 'v.mp4', kind: MediaKind.video, importedAt: DateTime(2026), durationMs: 10000);
+      final clips = [
+        TimelineClip(id: '1', assetId: 'a', track: 0, startMs: 1000, inMs: 0, outMs: 3000),
+        TimelineClip(id: '2', assetId: 'a', track: 0, startMs: 5000, inMs: 2000, outMs: 6000),
+      ];
+      final segs = buildSegments(clips: clips, track: 0, fromMs: 0, toMs: 9000, assetOf: (_) => asset);
+      expect(segs.map((s) => s['type']).toList(), ['gap', 'clip', 'gap', 'clip']);
+      expect(segs[0]['durationMs'], 1000);
+      expect(segs[2]['durationMs'], 1000);
+
+      final part = buildSegments(clips: clips, track: 0, fromMs: 2000, toMs: 6000, assetOf: (_) => asset);
+      expect(part.first['inMs'], 1000);
+      expect(part.last['outMs'], 3000);
     });
   });
 }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -23,12 +24,89 @@ class MainActivity : FlutterActivity() {
     private val worker: ExecutorService = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var inspector: MediaInspector
+    private lateinit var exportChannel: MethodChannel
+    private var exporter: TimelineExporter? = null
+    private var pendingExport: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         inspector = MediaInspector(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result -> handle(call, result) }
+        exportChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "amlly/export")
+        exportChannel.setMethodCallHandler { call, result -> handleExport(call, result) }
+    }
+
+    private fun handleExport(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "start" -> {
+                if (pendingExport != null) {
+                    result.error("BUSY", "Zaten bir dışa aktarma sürüyor", null)
+                    return
+                }
+                @Suppress("UNCHECKED_CAST")
+                val spec = call.arguments as? Map<String, Any?>
+                if (spec == null) {
+                    result.error("ARG", "Ayar eksik", null)
+                    return
+                }
+                pendingExport = result
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val job = TimelineExporter(
+                    applicationContext,
+                    onProgress = { exportChannel.invokeMethod("progress", it) },
+                    onDone = { info -> finishExport { it.success(info) } },
+                    onFail = { message -> finishExport { it.error("EXPORT", message, null) } },
+                )
+                exporter = job
+                try {
+                    job.start(spec)
+                } catch (e: Throwable) {
+                    finishExport { it.error("EXPORT", e.message ?: e.javaClass.simpleName, null) }
+                }
+            }
+            "cancel" -> {
+                exporter?.cancel()
+                finishExport { it.error("CANCELLED", "İptal edildi", null) }
+                result.success(true)
+            }
+            "open" -> {
+                val uri = call.argument<String>("uri")
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(uri), "video/mp4")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(intent)
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("OPEN", e.message ?: "Açılamadı", null)
+                }
+            }
+            "share" -> {
+                val uri = call.argument<String>("uri")
+                try {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "video/mp4"
+                        putExtra(Intent.EXTRA_STREAM, Uri.parse(uri))
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, "Videoyu paylaş"))
+                    result.success(true)
+                } catch (e: Exception) {
+                    result.error("SHARE", e.message ?: "Paylaşılamadı", null)
+                }
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun finishExport(reply: (MethodChannel.Result) -> Unit) {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        exporter = null
+        val pending = pendingExport ?: return
+        pendingExport = null
+        reply(pending)
     }
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
@@ -125,6 +203,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        exporter?.cancel()
         worker.shutdown()
         super.onDestroy()
     }
