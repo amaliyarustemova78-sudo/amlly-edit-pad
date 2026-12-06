@@ -40,6 +40,8 @@ class PlaybackController extends ChangeNotifier {
   List<PlanLayer> _plan = const [];
   int _planRevision = -1;
   bool _syncing = false;
+  VideoPlayerController? _leadCtrl;
+  int _waitedMs = 0;
   bool _syncAgain = false;
 
   /// Bu cihazda çalıştığı görülen görüntü yolu; sonraki açılışlarda önce o denenir.
@@ -214,6 +216,7 @@ class PlaybackController extends ChangeNotifier {
     if (rate > 0 && w.playhead.value >= end - 20) w.setPlayhead(0);
     if (rate < 0 && w.playhead.value <= 0) return;
     _playing = true;
+    _waitedMs = 0;
     _last = DateTime.now();
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(milliseconds: 33), (_) => _tick());
@@ -312,25 +315,46 @@ class PlaybackController extends ChangeNotifier {
       unawaited(_syncProgram());
       return;
     }
+    // Saat, oynatma kafasındaki ilk görüntü klibinin oynatıcısını izler. O oynatıcı henüz açılıyor ya da
+    // dolduruluyorsa saat BEKLER: ileri koşup videoyu sürekli öne sardırmak sonsuz yükleme döngüsü yaratır.
     PlanItem? lead;
     VideoPlayerController? c;
+    var waiting = false;
     for (final layer in plan) {
       if (!layer.video || layer.dissolve) continue;
       final item = layer.at(ph);
+      if (item == null) continue;
+      final asset = w.assetById(item.clip.assetId);
+      if (asset == null || asset.offline || asset.kind == MediaKind.image) continue;
       final ctrl = _slots[layer.key]?.ctrl;
-      if (item != null && ctrl != null && ctrl.value.isInitialized && ctrl.value.isPlaying) {
+      if (ctrl == null || !ctrl.value.isInitialized) {
+        waiting = true;
+      } else {
         lead = item;
         c = ctrl;
-        break;
       }
+      break;
     }
+    _leadCtrl = c;
     if (lead != null && c != null) {
       final pos = c.value.position.inMilliseconds;
-      final derived = lead.timelineAt(pos);
-      // Oynatıcı takılırsa ya da geri sıçrarsa saate göre ilerle.
-      ph = (derived - ph).abs() > 600 ? ph + (dt * _rate).round() : derived;
-      if (pos >= lead.clip.outMs - 15) ph = lead.endMs;
-    } else {
+      if (c.value.isPlaying && !c.value.isBuffering) {
+        _waitedMs = 0;
+        ph = lead.timelineAt(pos);
+        if (pos >= lead.clip.outMs - 15) ph = lead.endMs;
+      } else if (pos >= lead.clip.outMs - 150 && c.value.position >= c.value.duration - const Duration(milliseconds: 150)) {
+        // Dosyanın sonuna gelen oynatıcı durur: klibin sonuna geç.
+        ph = lead.endMs;
+      } else {
+        waiting = true;
+      }
+    }
+    if (waiting) {
+      // Oynatıcı 4 saniyeden uzun yanıt vermezse (bozuk dosya vb.) saat yine ilerler, takılı kalınmaz.
+      _waitedMs += dt;
+      if (_waitedMs > 4000) ph += (dt * _rate).round();
+    } else if (lead == null) {
+      _waitedMs = 0;
       ph += (dt * _rate).round();
     }
     final end = w.timelineEndMs;
@@ -427,7 +451,10 @@ class PlaybackController extends ChangeNotifier {
     if (_playing && _rate > 0) {
       if ((ctrl.value.playbackSpeed - speed).abs() > 0.04) await ctrl.setPlaybackSpeed(speed);
       if (!ctrl.value.isPlaying) await ctrl.play();
-      if ((pos - target).abs() > 400 * speed) await ctrl.seekTo(Duration(milliseconds: target));
+      // Saati yöneten oynatıcı asla zorla sarılmaz (zaman ondan okunur); diğer katmanlar 0,6 sn'den fazla kayarsa hizalanır.
+      if (!identical(ctrl, _leadCtrl) && (pos - target).abs() > 600 * speed && !ctrl.value.isBuffering) {
+        await ctrl.seekTo(Duration(milliseconds: target));
+      }
     } else {
       if (ctrl.value.isPlaying) await ctrl.pause();
       if ((pos - target).abs() > 30) await ctrl.seekTo(Duration(milliseconds: target));
