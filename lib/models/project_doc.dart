@@ -16,6 +16,8 @@ class ProjectDoc {
     List<int>? markers,
     List<TitleClip>? titles,
     this.snapping = true,
+    this.videoTracks = 1,
+    this.audioTracks = 1,
     this.aspect = '16:9',
     this.showSafeArea = false,
     this.revision = 0,
@@ -79,6 +81,8 @@ class ProjectDoc {
             if (m is num) m.toInt(),
       ],
       snapping: (j['snapping'] as bool?) ?? true,
+      videoTracks: ((j['videoTracks'] as num?)?.toInt() ?? 1).clamp(1, 3).toInt(),
+      audioTracks: ((j['audioTracks'] as num?)?.toInt() ?? 1).clamp(1, 3).toInt(),
       titles: [
         if (j['titles'] is List)
           for (final t in j['titles'] as List)
@@ -105,6 +109,8 @@ class ProjectDoc {
   final List<int> markers;
   final List<TitleClip> titles;
   bool snapping;
+  int videoTracks;
+  int audioTracks;
   double pxPerSecond;
   String aspect;
   bool showSafeArea;
@@ -127,5 +133,7 @@ class ProjectDoc {
         'markers': markers,
         'titles': [for (final t in titles) t.toJson()],
         'snapping': snapping,
+        'videoTracks': videoTracks,
+        'audioTracks': audioTracks,
       };
 }

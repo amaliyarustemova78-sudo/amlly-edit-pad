@@ -20,6 +20,10 @@ class TimelineClip {
     this.contrast = 0,
     this.saturation = 0,
     this.temperature = 0,
+    this.tScale = 1,
+    this.tX = 0,
+    this.tY = 0,
+    this.opacity = 1,
   });
 
   factory TimelineClip.fromJson(Map<String, Object?> j) {
@@ -44,11 +48,22 @@ class TimelineClip {
       contrast: (j['contrast'] as num?)?.toDouble() ?? 0,
       saturation: (j['saturation'] as num?)?.toDouble() ?? 0,
       temperature: (j['temperature'] as num?)?.toDouble() ?? 0,
+      tScale: ((j['tScale'] as num?)?.toDouble() ?? 1).clamp(0.05, 4).toDouble(),
+      tX: (j['tX'] as num?)?.toDouble() ?? 0,
+      tY: (j['tY'] as num?)?.toDouble() ?? 0,
+      opacity: ((j['opacity'] as num?)?.toDouble() ?? 1).clamp(0, 1).toDouble(),
     );
   }
 
+  /// Kanal numarası: çift sayılar görüntü (0=V1, 2=V2, 4=V3), tek sayılar ses (1=A1, 3=A2, 5=A3).
   static const int videoTrack = 0;
   static const int audioTrack = 1;
+  static const int maxTracksPerKind = 3;
+
+  static bool isVideo(int track) => track.isEven;
+  static String label(int track) => '${track.isEven ? 'V' : 'A'}${track ~/ 2 + 1}';
+
+  bool get onVideoTrack => track.isEven;
 
   final String id;
   final String assetId;
@@ -78,6 +93,14 @@ class TimelineClip {
   double saturation;
   double temperature;
 
+  /// Dönüştürme (resim içinde resim): ölçek, kare merkezinden kayma (kare oranı, aşağı +) ve saydamlık.
+  double tScale;
+  double tX;
+  double tY;
+  double opacity;
+
+  bool get hasTransform => tScale != 1 || tX != 0 || tY != 0;
+
   int get sourceLengthMs => outMs - inMs;
   int get durationMs => (sourceLengthMs / speed).round();
 
@@ -106,6 +129,10 @@ class TimelineClip {
         contrast: contrast,
         saturation: saturation,
         temperature: temperature,
+        tScale: tScale,
+        tX: tX,
+        tY: tY,
+        opacity: opacity,
       );
 
   Map<String, Object?> toJson() => {
@@ -128,5 +155,9 @@ class TimelineClip {
         'contrast': contrast,
         'saturation': saturation,
         'temperature': temperature,
+        'tScale': tScale,
+        'tX': tX,
+        'tY': tY,
+        'opacity': opacity,
       };
 }

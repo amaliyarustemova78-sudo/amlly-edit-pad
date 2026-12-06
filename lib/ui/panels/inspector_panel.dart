@@ -6,6 +6,7 @@ import '../../models/media_asset.dart';
 import '../../state/workspace_controller.dart';
 import '../widgets/common.dart';
 import '../../models/title_clip.dart';
+import '../../models/timeline_clip.dart';
 import '../../core/fonts.dart';
 
 class InspectorPanel extends StatelessWidget {
@@ -82,6 +83,10 @@ class InspectorPanel extends StatelessWidget {
           ]),
         if (controller.focus == FocusArea.timeline && controller.selectedClip != null)
           _ClipControls(controller: controller),
+        if (controller.focus == FocusArea.timeline &&
+            controller.selectedClip != null &&
+            controller.selectedClip!.onVideoTrack)
+          _TransformControls(controller: controller),
         _Section('Dosya', [
           _Row('Tür', mediaKindLabel(a.kind)),
           _Row('Boyut', formatBytes(a.sizeBytes)),
@@ -533,6 +538,82 @@ class _TitleEditorState extends State<_TitleEditor> {
           ),
         ]),
       ],
+    );
+  }
+}
+
+
+/// Resim içinde resim: ölçek, konum ve saydamlık. Üst kanallarda (V2, V3) alttaki görüntünün üstünde durur.
+class _TransformControls extends StatelessWidget {
+  const _TransformControls({required this.controller});
+
+  final WorkspaceController controller;
+
+  static const _presets = <(String, double, double, double)>[
+    ('Tam ekran', 1, 0, 0),
+    ('Sağ üst', 0.35, 0.3, -0.3),
+    ('Sol üst', 0.35, -0.3, -0.3),
+    ('Sağ alt', 0.35, 0.3, 0.3),
+    ('Sol alt', 0.35, -0.3, 0.3),
+    ('Yarım boy', 0.5, 0, 0),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final clip = c.selectedClip!;
+    Widget slider(String label, double value, double min, double max, void Function(TimelineClip t, double v) set,
+        {String Function(double v)? fmt}) {
+      return Row(children: [
+        SizedBox(width: 70, child: Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary))),
+        Expanded(
+          child: Slider(
+            value: value.clamp(min, max).toDouble(),
+            min: min,
+            max: max,
+            onChangeStart: (_) => c.beginClipEdit(),
+            onChanged: (v) => c.setTransform((t) => set(t, v)),
+            onChangeEnd: (_) => c.endClipEdit(),
+          ),
+        ),
+        SizedBox(
+          width: 40,
+          child: Text(fmt == null ? '${(value * 100).round()}' : fmt(value),
+              textAlign: TextAlign.right, style: const TextStyle(fontSize: 11.5)),
+        ),
+      ]);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('DÖNÜŞTÜR',
+            style: TextStyle(fontSize: 10.5, letterSpacing: 0.8, color: AppColors.textDisabled, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 4),
+        Text(
+          clip.track == TimelineClip.videoTrack
+              ? 'Resim içinde resim için klibi V2 kanalına taşı (klibe uzun bas → V2 kanalına taşı).'
+              : '${TimelineClip.label(clip.track)} kanalı: alttaki görüntünün üstünde görünür.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 6),
+        Wrap(spacing: 5, runSpacing: 5, children: [
+          for (final p in _presets)
+            ActionChip(
+              label: Text(p.$1, style: const TextStyle(fontSize: 11.5)),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => c.setTransform((t) {
+                t.tScale = p.$2;
+                t.tX = p.$3;
+                t.tY = p.$4;
+              }, record: true, save: true),
+            ),
+        ]),
+        slider('Ölçek', clip.tScale, 0.1, 2, (t, v) => t.tScale = v, fmt: (v) => '%${(v * 100).round()}'),
+        slider('Yatay', clip.tX, -1, 1, (t, v) => t.tX = v),
+        slider('Dikey', clip.tY, -1, 1, (t, v) => t.tY = v),
+        slider('Saydamlık', clip.opacity, 0, 1, (t, v) => t.opacity = v, fmt: (v) => '%${(v * 100).round()}'),
+      ]),
     );
   }
 }

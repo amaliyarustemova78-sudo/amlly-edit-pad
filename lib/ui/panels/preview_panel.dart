@@ -5,6 +5,7 @@ import '../../app/theme.dart';
 import '../../core/format.dart';
 import '../../models/look.dart';
 import '../../models/media_asset.dart';
+import '../../models/render_plan.dart';
 import '../../models/timeline_clip.dart';
 import '../../state/playback_controller.dart';
 import '../../state/workspace_controller.dart';
@@ -188,27 +189,48 @@ class PreviewPanel extends StatelessWidget {
     );
   }
 
+  /// Bütün görüntü katmanları alttan üste; dışa aktarmadaki birleştirmeyle aynı sıra ve saydamlık.
   Widget _programBase() {
-    return Builder(
-      builder: (context) {
-        final clip = playback.programClip;
-        if (clip == null) return const SizedBox.expand();
-        final asset = controller.assetById(clip.assetId);
-        if (asset == null) return const SizedBox.expand();
-        if (asset.offline) return const _Hint(icon: Icons.link_off, text: 'Medyaya ulaşılamıyor');
-        final video = playback.programVideo;
-        if (video == null && asset.kind != MediaKind.image && playback.programError != null) {
-          return _Hint(icon: Icons.error_outline, text: 'Video açılamadı\n${playback.programError}');
-        }
-        if (asset.kind == MediaKind.image || video == null) {
-          return _withLook(
-            clip,
-            MediaThumb(asset: asset, path: controller.thumbPathFor(asset), fit: BoxFit.contain, iconSize: 40),
-          );
-        }
-        return _withLook(clip, _VideoView(controller: video));
-      },
-    );
+    final ph = controller.playhead.value;
+    final layers = <Widget>[];
+    for (final layer in playback.plan) {
+      if (!layer.video) continue;
+      final item = layer.at(ph);
+      if (item == null) continue;
+      final w = _layerView(layer, item, ph);
+      if (w != null) layers.add(w);
+    }
+    if (layers.isEmpty) return const SizedBox.expand();
+    return Stack(fit: StackFit.expand, children: layers);
+  }
+
+  Widget? _layerView(PlanLayer layer, PlanItem item, int ph) {
+    final clip = item.clip;
+    final asset = controller.assetById(clip.assetId);
+    if (asset == null) return null;
+    if (asset.offline) {
+      return layer.key == 'v0' ? const _Hint(icon: Icons.link_off, text: 'Medyaya ulaşılamıyor') : null;
+    }
+    final video = playback.controllerFor(layer.key);
+    if (layer.key == 'v0' && video == null && asset.kind != MediaKind.image && playback.programError != null) {
+      return _Hint(icon: Icons.error_outline, text: 'Video açılamadı\n${playback.programError}');
+    }
+    final Widget base = (asset.kind == MediaKind.image || video == null)
+        ? MediaThumb(asset: asset, path: controller.thumbPathFor(asset), fit: BoxFit.contain, iconSize: 40)
+        : _VideoView(controller: video);
+    var w = _withLook(clip, base);
+    if (clip.hasTransform) {
+      final inner = w;
+      w = LayoutBuilder(
+        builder: (context, box) => Transform.translate(
+          offset: Offset(clip.tX * box.maxWidth, clip.tY * box.maxHeight),
+          child: Transform.scale(scale: clip.tScale, child: inner),
+        ),
+      );
+    }
+    final alpha = item.alphaAt(ph);
+    if (alpha >= 0.999) return w;
+    return Opacity(opacity: alpha.clamp(0.0, 1.0).toDouble(), child: w);
   }
 
   /// Geçiş (ölçek/kaydırma/kararma) ve renk filtresini önizlemede uygular; dışa aktarmayla aynı formül.

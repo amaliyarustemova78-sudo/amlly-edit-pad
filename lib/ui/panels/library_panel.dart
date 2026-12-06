@@ -225,6 +225,7 @@ class _TextLibraryState extends State<_TextLibrary> {
 // ------------------------------------------------------------------ Geçiş
 
 const Map<String, IconData> _transitionIcons = {
+  'dissolve': Icons.blur_on,
   'fade_black': Icons.brightness_3_outlined,
   'fade_white': Icons.wb_sunny_outlined,
   'flash': Icons.flash_on,
@@ -325,7 +326,14 @@ class _TransitionLibraryState extends State<_TransitionLibrary> with SingleTicke
                     widget.playback.pause();
                     final n = c.applyTransition(t.key, where: _where, durationMs: _duration);
                     setState(() => _last = t.key);
-                    _toast(n == 0 ? 'Önce bir video klibi seç' : '${t.name} uygulandı');
+                    if (n == 0) {
+                      _toast('Önce bir video klibi seç');
+                    } else if (t.key == 'dissolve' && c.dissolveFallbacks > 0) {
+                      _toast('Çapraz geçiş için kliplerden birinde fazladan görüntü gerekir; bu kesimde siyaha kararma kullanıldı. '
+                          'Klibi kenarından biraz kısaltırsan çapraz geçiş mümkün olur.');
+                    } else {
+                      _toast('${t.name} uygulandı');
+                    }
                   },
                   child: _TransitionPreview(type: t.key, animation: _anim, icon: _transitionIcons[t.key]),
                 );
@@ -376,6 +384,22 @@ class _TransitionPreview extends StatelessWidget {
       animation: animation,
       builder: (context, _) {
         final t = animation.value;
+        if (type == 'dissolve') {
+          // İki görüntü birbirine karışır.
+          final mix = (t < 0.25 ? 0.0 : (t > 0.75 ? 1.0 : (t - 0.25) * 2)).toDouble();
+          return Stack(fit: StackFit.expand, children: [
+            const DecoratedBox(
+              decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0xFF4C6A8A), Color(0xFF2B3E55)])),
+            ),
+            Opacity(
+              opacity: mix,
+              child: const DecoratedBox(
+                decoration: BoxDecoration(gradient: LinearGradient(colors: [Color(0xFFC79A5B), Color(0xFF7D5A30)])),
+              ),
+            ),
+            Center(child: Icon(icon, color: Colors.white70, size: 22)),
+          ]);
+        }
         final first = t < 0.5;
         final look = first
             ? lookAt(localMs: 500 + (t * 1000).round(), durationMs: 1000, outType: type, outMs: 500)

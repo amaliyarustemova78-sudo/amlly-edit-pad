@@ -15,6 +15,7 @@ class TransitionType {
 }
 
 const List<TransitionType> kTransitions = [
+  TransitionType('dissolve', 'Çapraz geçiş', 0),
   TransitionType('fade_black', 'Siyaha karar', 0xe3ab),
   TransitionType('fade_white', 'Beyaza aç', 0xe430),
   TransitionType('flash', 'Flaş', 0xe3e7),

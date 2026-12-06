@@ -9,6 +9,7 @@ import 'package:flutter/painting.dart';
 import '../core/native_media.dart';
 import '../models/media_asset.dart';
 import '../models/project_doc.dart';
+import '../models/render_plan.dart';
 import '../models/timeline_clip.dart';
 import '../models/title_clip.dart';
 import '../services/project_store.dart';
@@ -246,10 +247,15 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   /// [atMs] verilirse o noktaya (çakışma varsa ilk boş yere) bırakır; verilmezse kanalın sonuna ekler.
-  bool addToTimeline(String assetId, {int? atMs}) {
+  bool addToTimeline(String assetId, {int? atMs, int? track}) {
     final asset = _find(assetId);
     if (asset == null) return false;
-    final track = asset.kind == MediaKind.audio ? TimelineClip.audioTrack : TimelineClip.videoTrack;
+    final defaultTrack = asset.kind == MediaKind.audio ? TimelineClip.audioTrack : TimelineClip.videoTrack;
+    var lane = track ?? defaultTrack;
+    // Ses dosyası görüntü kanalına bırakılırsa A1'e gider; fotoğraf ses kanalına bırakılırsa V1'e.
+    if (asset.kind == MediaKind.audio && TimelineClip.isVideo(lane)) lane = TimelineClip.audioTrack;
+    if (asset.kind == MediaKind.image && !TimelineClip.isVideo(lane)) lane = TimelineClip.videoTrack;
+    track = lane;
     final range = _sourceRange(asset);
     if (range == null) return false;
     final length = range.$2 - range.$1;
@@ -341,7 +347,89 @@ class WorkspaceController extends ChangeNotifier {
     _notify();
   }
 
-  void endMove() => _changed();
+  /// Sürükleme bitişi. [track] verilirse klip o kanala (aynı türse) taşınır; doluysa ilk boş yere.
+  void endMove([String? id, int? track]) {
+    final clip = id == null ? null : clipById(id);
+    if (clip != null && track != null && track != clip.track && TimelineClip.isVideo(track) == clip.onVideoTrack) {
+      clip.startMs = _freeSlot(track, clip.startMs, clip.durationMs);
+      clip.track = track;
+    }
+    _changed();
+  }
+
+  // ---------------- Kanallar ----------------
+
+  int get videoTrackCount => math.max(_doc.videoTracks, _usedCount(true));
+  int get audioTrackCount => math.max(_doc.audioTracks, _usedCount(false));
+
+  int _usedCount(bool video) {
+    var n = 1;
+    for (final c in _doc.clips) {
+      if (c.onVideoTrack == video) n = math.max(n, c.track ~/ 2 + 1);
+    }
+    return n;
+  }
+
+  /// Zaman çizelgesindeki kanal sırası (üstten alta): V3, V2, V1, A1, A2, A3.
+  List<int> get trackOrder => [
+        for (var i = videoTrackCount - 1; i >= 0; i--) i * 2,
+        for (var i = 0; i < audioTrackCount; i++) i * 2 + 1,
+      ];
+
+  bool addTrack({required bool video}) {
+    if (video) {
+      if (videoTrackCount >= TimelineClip.maxTracksPerKind) return false;
+      _doc.videoTracks = videoTrackCount + 1;
+    } else {
+      if (audioTrackCount >= TimelineClip.maxTracksPerKind) return false;
+      _doc.audioTracks = audioTrackCount + 1;
+    }
+    _changed();
+    return true;
+  }
+
+  /// En üstteki boş kanalı kaldırır.
+  bool removeTrack({required bool video}) {
+    if (video) {
+      if (videoTrackCount <= 1 || _usedCount(true) >= videoTrackCount) return false;
+      _doc.videoTracks = videoTrackCount - 1;
+    } else {
+      if (audioTrackCount <= 1 || _usedCount(false) >= audioTrackCount) return false;
+      _doc.audioTracks = audioTrackCount - 1;
+    }
+    _changed();
+    return true;
+  }
+
+  /// Seçili klip(ler)i başka kanala taşır (V1 ↔ V2 vb.).
+  int moveSelectionToTrack(int track) {
+    final targets = _editTargets.where((c) => c.onVideoTrack == TimelineClip.isVideo(track) && c.track != track).toList();
+    if (targets.isEmpty) return 0;
+    _record();
+    for (final c in targets) {
+      c.startMs = _freeSlot(track, c.startMs, c.durationMs);
+      c.track = track;
+    }
+    if (TimelineClip.isVideo(track)) {
+      _doc.videoTracks = math.max(_doc.videoTracks, track ~/ 2 + 1);
+    } else {
+      _doc.audioTracks = math.max(_doc.audioTracks, track ~/ 2 + 1);
+    }
+    _changed();
+    return targets.length;
+  }
+
+  // ---------------- Dönüştür (resim içinde resim) ----------------
+
+  void setTransform(void Function(TimelineClip c) change, {bool record = false, bool save = false}) {
+    final targets = _editTargets.where((c) => c.onVideoTrack).toList();
+    if (targets.isEmpty) return;
+    if (record) _record();
+    for (final c in targets) {
+      change(c);
+    }
+    save ? _changed() : _notify();
+  }
 
   void setPlayhead(int ms) {
     final value = math.max(0, ms);
@@ -487,7 +575,7 @@ class WorkspaceController extends ChangeNotifier {
     final b = _programOut;
     if (a == null || b == null || b <= a) return false;
     _record();
-    for (final track in const [TimelineClip.videoTrack, TimelineClip.audioTrack]) {
+    for (final track in _doc.clips.map((c) => c.track).toSet().toList()) {
       _cutRange(track, a, b, ripple: ripple);
     }
     _programIn = null;
@@ -527,7 +615,7 @@ class WorkspaceController extends ChangeNotifier {
     final hits = _doc.clips.where((c) => ms - c.startMs >= 40 && c.endMs - ms >= 40).toList();
     if (hits.isEmpty) return false;
     _record();
-    for (final track in const [TimelineClip.videoTrack, TimelineClip.audioTrack]) {
+    for (final track in _doc.clips.map((c) => c.track).toSet()) {
       _splitTrackAt(track, ms);
     }
     _changed();
@@ -612,7 +700,7 @@ class WorkspaceController extends ChangeNotifier {
 
   /// Klibin sesini A1'e ayrı bir ses klibi olarak çıkarır ve görüntüdeki sesi kapatır.
   bool detachAudio() {
-    final targets = _editTargets.where((c) => c.track == TimelineClip.videoTrack).toList();
+    final targets = _editTargets.where((c) => c.onVideoTrack).toList();
     final usable = targets.where((c) => _find(c.assetId)?.hasAudio ?? false).toList();
     if (usable.isEmpty) return false;
     _record();
@@ -748,7 +836,7 @@ class WorkspaceController extends ChangeNotifier {
 
   /// Geçişin uygulanacağı görüntü klipleri: seçim, yoksa oynatma kafasındaki klip.
   List<TimelineClip> get _transitionTargets {
-    final picked = _editTargets.where((c) => c.track == TimelineClip.videoTrack).toList();
+    final picked = _editTargets.where((c) => c.onVideoTrack).toList();
     if (picked.isNotEmpty) return picked;
     final at = clipAt(TimelineClip.videoTrack, playhead.value);
     return at == null ? const [] : [at];
@@ -770,6 +858,7 @@ class WorkspaceController extends ChangeNotifier {
       c.outAnimMs = type == null ? 0 : math.min(durationMs, c.durationMs ~/ 2);
     }
 
+    _fallbacks = 0;
     for (final c in targets) {
       if (where == 'start' || where == 'both') {
         setIn(c);
@@ -782,13 +871,39 @@ class WorkspaceController extends ChangeNotifier {
         if (next != null) setIn(next);
       }
     }
+    if (type == 'dissolve') _fixDissolves();
     _changed();
     return targets.length;
   }
 
+  int _fallbacks = 0;
+
+  /// Son geçiş uygulamasında dosyada yeterli fazla kısım olmadığı için kararmaya çevrilen kesim sayısı.
+  int get dissolveFallbacks => _fallbacks;
+
+  /// Çapraz geçiş için iki klipten birinde fazladan görüntü gerekir; yoksa siyaha kararma kullanılır.
+  void _fixDissolves() {
+    for (final b in _doc.clips) {
+      if (b.inAnim != 'dissolve') continue;
+      final a = prevAdjacent(b);
+      if (a == null) {
+        b.inAnim = 'fade_black';
+        continue;
+      }
+      if (!dissolveFeasible(a, b, _find)) {
+        b.inAnim = 'fade_black';
+        if (a.outAnim == 'dissolve') a.outAnim = 'fade_black';
+        _fallbacks++;
+      }
+    }
+    for (final a in _doc.clips) {
+      if (a.outAnim == 'dissolve' && nextAdjacent(a)?.inAnim != 'dissolve') a.outAnim = null;
+    }
+  }
+
   /// Bütün kesimlere aynı geçiş.
   int applyTransitionToAllCuts(String? type, {int durationMs = 500}) {
-    final lane = _doc.clips.where((c) => c.track == TimelineClip.videoTrack).toList();
+    final lane = _doc.clips.where((c) => c.onVideoTrack).toList();
     var count = 0;
     _record();
     for (final c in lane) {
@@ -802,13 +917,15 @@ class WorkspaceController extends ChangeNotifier {
         ..inAnimMs = type == null ? 0 : math.min(durationMs, next.durationMs ~/ 2);
       count++;
     }
+    _fallbacks = 0;
+    if (type == 'dissolve') _fixDissolves();
     _changed();
     return count;
   }
 
   /// Filtre ve renk ayarları seçili kliplere (yoksa oynatma kafasındakine) uygulanır.
   List<TimelineClip> get _colorTargets {
-    final picked = _editTargets.where((c) => c.track == TimelineClip.videoTrack).toList();
+    final picked = _editTargets.where((c) => c.onVideoTrack).toList();
     if (picked.isNotEmpty) return picked;
     final at = clipAt(TimelineClip.videoTrack, playhead.value);
     return at == null ? const [] : [at];
@@ -1326,7 +1443,13 @@ class WorkspaceController extends ChangeNotifier {
     }
   }
 
+  int _timelineRevision = 0;
+
+  /// Her değişiklikte artar; çizim planı önbelleği için.
+  int get timelineRevision => _timelineRevision;
+
   void _notify() {
+    _timelineRevision++;
     if (!_disposed) notifyListeners();
   }
 

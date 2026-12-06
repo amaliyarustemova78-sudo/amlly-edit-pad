@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../models/look.dart';
 import '../models/media_asset.dart';
+import '../models/render_plan.dart';
 import '../models/timeline_clip.dart';
 import '../models/title_clip.dart';
 
@@ -47,102 +48,95 @@ class ExportResultInfo {
   return (shortSide, even(shortSide * b / a));
 }
 
-/// Kanal içeriğini [from, to) aralığında sıralı parçalara çevirir; aradaki boşluklar "gap" olur.
-/// Görüntü kanalında parçalar yazıların başlangıç/bitiş anlarından da bölünür ve
-/// her parçaya o sırada ekranda olan yazılar ('titles') eklenir.
+/// Bir katmanı [from, to) aralığında sıralı parçalara çevirir; aradaki boşluklar "gap" olur.
+/// Görüntü parçalarına geçiş ('look'), renk ('color'), dönüştürme ('pip') ve saydamlık ('opacity') eklenir.
+List<Map<String, Object?>> segmentsFor(
+  PlanLayer layer, {
+  required int fromMs,
+  required int toMs,
+  required MediaAsset? Function(String id) assetOf,
+}) {
+  final out = <Map<String, Object?>>[];
+  var cursor = fromMs;
+  void gap(int until) {
+    if (until - cursor >= 20) out.add({'type': 'gap', 'durationMs': until - cursor});
+    cursor = until;
+  }
+
+  final items = [...layer.items]..sort((a, b) => a.startMs.compareTo(b.startMs));
+  for (final item in items) {
+    final c = item.clip;
+    final asset = assetOf(c.assetId);
+    if (asset == null || asset.offline) continue;
+    final start = item.startMs < cursor ? cursor : item.startMs;
+    final end = item.endMs > toMs ? toMs : item.endMs;
+    if (end - start < 20) continue;
+    gap(start);
+    final Map<String, Object?> m;
+    if (asset.kind == MediaKind.image) {
+      m = {'type': 'image', 'uri': asset.uri, 'mime': asset.mime, 'durationMs': end - start};
+    } else if (!layer.video && (c.muted || c.volume <= 0)) {
+      m = {'type': 'gap', 'durationMs': end - start};
+    } else {
+      m = {
+        'type': 'clip',
+        'uri': asset.uri,
+        'mime': asset.mime,
+        'inMs': item.sourceAt(start),
+        'outMs': item.sourceAt(end),
+        'speed': c.speed,
+        'volume': c.volume,
+        'muted': c.muted || c.volume <= 0 || !item.withAudio,
+      };
+    }
+    if (layer.video && m['type'] != 'gap') {
+      if (c.inAnim != null || c.outAnim != null) {
+        m['look'] = {
+          'localStartMs': start - c.startMs,
+          'durationMs': c.durationMs,
+          'inType': c.inAnim,
+          'inMs': c.inAnimMs,
+          'outType': c.outAnim,
+          'outMs': c.outAnimMs,
+        };
+      }
+      final color = colorMatrixFor(c);
+      if (color != null) m['color'] = color;
+      if (c.hasTransform) m['pip'] = {'scale': c.tScale, 'x': c.tX, 'y': c.tY};
+      if (c.opacity < 1) m['opacity'] = c.opacity;
+    }
+    out.add(m);
+    cursor = end;
+  }
+  gap(toMs);
+  return out;
+}
+
+/// Katmanın saydamlık çizelgesi (birleştiriciye): parça dışında saydamlık 0.
+List<Map<String, Object?>> scheduleFor(PlanLayer layer, {required int fromMs, required int toMs}) => [
+      for (final i in layer.items)
+        if (i.endMs > fromMs && i.startMs < toMs)
+          {
+            'start': (i.startMs < fromMs ? fromMs : i.startMs) - fromMs,
+            'end': (i.endMs > toMs ? toMs : i.endMs) - fromMs,
+            'a0': i.alphaAt(i.startMs < fromMs ? fromMs : i.startMs),
+            'a1': i.alphaAt(i.endMs > toMs ? toMs : i.endMs),
+          },
+    ];
+
+/// Tek kanalın parçaları (testler ve basit kullanım için).
 List<Map<String, Object?>> buildSegments({
   required List<TimelineClip> clips,
   required int track,
   required int fromMs,
   required int toMs,
   required MediaAsset? Function(String id) assetOf,
-  List<TitleClip> titles = const [],
 }) {
-  final lane = clips.where((c) => c.track == track).toList()..sort((a, b) => a.startMs.compareTo(b.startMs));
-  final useTitles = track == TimelineClip.videoTrack && titles.isNotEmpty;
-  final cuts = useTitles
-      ? ({for (final t in titles) ...[t.startMs, t.endMs]}.where((c) => c > fromMs && c < toMs).toList()..sort())
-      : const <int>[];
-  final out = <Map<String, Object?>>[];
-
-  void emit(Map<String, Object?> Function(int a, int b) make, int a, int b) {
-    void add(int x, int y) {
-      if (y - x < 20) return;
-      final m = make(x, y);
-      if (useTitles) {
-        final mid = (x + y) ~/ 2;
-        final active = titles.where((t) => t.contains(mid)).map((t) => t.renderSpec()).toList();
-        if (active.isNotEmpty) m['titles'] = active;
-      }
-      out.add(m);
-    }
-
-    var s = a;
-    for (final c in cuts) {
-      if (c > s && c < b) {
-        add(s, c);
-        s = c;
-      }
-    }
-    add(s, b);
-  }
-
-  var cursor = fromMs;
-  void gap(int until) {
-    if (until > cursor) emit((a, b) => {'type': 'gap', 'durationMs': b - a}, cursor, until);
-    cursor = until;
-  }
-
-  /// Klip parçasına geçiş ve renk bilgisini ekler (parçanın klip içindeki başlangıcıyla).
-  Map<String, Object?> withLook(Map<String, Object?> m, TimelineClip c, int a) {
-    if (track != TimelineClip.videoTrack) return m;
-    if (c.inAnim != null || c.outAnim != null) {
-      m['look'] = {
-        'localStartMs': a - c.startMs,
-        'durationMs': c.durationMs,
-        'inType': c.inAnim,
-        'inMs': c.inAnimMs,
-        'outType': c.outAnim,
-        'outMs': c.outAnimMs,
-      };
-    }
-    final color = colorMatrixFor(c);
-    if (color != null) m['color'] = color;
-    return m;
-  }
-
-  for (final c in lane) {
-    final asset = assetOf(c.assetId);
-    if (asset == null || asset.offline) continue;
-    final start = c.startMs < cursor ? cursor : c.startMs;
-    final end = c.endMs > toMs ? toMs : c.endMs;
-    if (end - start < 20) continue;
-    gap(start);
-    if (asset.kind == MediaKind.image) {
-      emit((a, b) => withLook({'type': 'image', 'uri': asset.uri, 'mime': asset.mime, 'durationMs': b - a}, c, a),
-          start, end);
-    } else if (track == TimelineClip.audioTrack && (c.muted || c.volume <= 0)) {
-      emit((a, b) => {'type': 'gap', 'durationMs': b - a}, start, end);
-    } else {
-      emit(
-        (a, b) => withLook({
-          'type': 'clip',
-          'uri': asset.uri,
-          'mime': asset.mime,
-          'inMs': c.sourceAt(a),
-          'outMs': c.sourceAt(b),
-          'speed': c.speed,
-          'volume': c.volume,
-          'muted': c.muted || c.volume <= 0,
-        }, c, a),
-        start,
-        end,
-      );
-    }
-    cursor = end;
-  }
-  gap(toMs);
-  return out;
+  final layers = buildPlan(clips.where((c) => c.track == track).toList(), assetOf);
+  final key = '${TimelineClip.isVideo(track) ? 'v' : 'a'}$track';
+  final layer = layers.where((l) => l.key == key).firstOrNull ??
+      PlanLayer(key: key, track: track, items: const []);
+  return segmentsFor(layer, fromMs: fromMs, toMs: toMs, assetOf: assetOf);
 }
 
 class ExportService {
@@ -167,23 +161,45 @@ class ExportService {
     List<TitleClip> titles = const [],
   }) async {
     progress.value = 0;
-    final video = buildSegments(
-      clips: clips,
-      track: TimelineClip.videoTrack,
-      fromMs: settings.fromMs,
-      toMs: settings.toMs,
-      assetOf: assetOf,
-      titles: titles,
-    );
-    final audio = buildSegments(
-      clips: clips,
-      track: TimelineClip.audioTrack,
-      fromMs: settings.fromMs,
-      toMs: settings.toMs,
-      assetOf: assetOf,
-    );
-    if (!video.any((s) => s['type'] != 'gap' || s['titles'] != null)) {
-      throw PlatformException(code: 'EMPTY', message: 'Seçilen aralıkta görüntü kanalında (V1) klip yok');
+    final from = settings.fromMs;
+    final to = settings.toMs;
+    final plan = buildPlan(clips, assetOf);
+    final videoLayers = plan.where((l) => l.video).toList();
+    final layers = [
+      for (final l in videoLayers)
+        {
+          'key': l.key,
+          'audio': !l.dissolve,
+          'segments': segmentsFor(l, fromMs: from, toMs: to, assetOf: assetOf),
+          'schedule': scheduleFor(l, fromMs: from, toMs: to),
+        },
+    ];
+    if (layers.isEmpty) {
+      // Yalnızca yazı içeren kurgu: siyah zemin.
+      layers.add({
+        'key': 'bos',
+        'audio': true,
+        'segments': [
+          {'type': 'gap', 'durationMs': to - from},
+        ],
+        'schedule': <Object?>[],
+      });
+    }
+    final audio = [
+      for (final l in plan.where((l) => !l.video)) segmentsFor(l, fromMs: from, toMs: to, assetOf: assetOf),
+    ].where((segs) => segs.any((s) => s['type'] != 'gap')).toList();
+    final titleSpecs = [
+      for (final t in titles)
+        if (t.endMs > from && t.startMs < to)
+          {
+            'start': (t.startMs < from ? from : t.startMs) - from,
+            'end': (t.endMs > to ? to : t.endMs) - from,
+            'spec': t.renderSpec(),
+          },
+    ];
+    final hasPicture = videoLayers.isNotEmpty || titleSpecs.isNotEmpty;
+    if (!hasPicture) {
+      throw PlatformException(code: 'EMPTY', message: 'Seçilen aralıkta görüntü ya da yazı yok');
     }
     final raw = await _channel.invokeMapMethod<String, Object?>('start', {
       'width': settings.width,
@@ -191,8 +207,9 @@ class ExportService {
       'fps': settings.fps,
       'bitrate': settings.bitrate,
       'fileName': settings.fileName,
-      'video': video,
+      'layers': layers,
       'audio': audio,
+      'titles': titleSpecs,
     });
     final map = raw ?? const <String, Object?>{};
     return ExportResultInfo(

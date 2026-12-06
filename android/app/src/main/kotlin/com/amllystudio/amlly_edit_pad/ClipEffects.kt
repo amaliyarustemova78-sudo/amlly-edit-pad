@@ -30,12 +30,33 @@ object ClipEffects {
     )
 
     /** Dart'tan gelen 'look' ve 'color' alanlarından efekt listesi. */
-    fun build(seg: Map<String, Any?>): List<Effect> {
+    /** Resim içinde resim: ölçek ve kare merkezinden kayma (kare oranı, aşağı +). */
+    class Pip(val scale: Double, val x: Double, val y: Double)
+
+    /**
+     * [singleLayer]: tek katmanlı dışa aktarmada saydamlık, siyah zemine karışım olarak (renk karartma) uygulanır;
+     * çok katmanlıda saydamlığı birleştirici uygular.
+     */
+    fun build(seg: Map<String, Any?>, singleLayer: Boolean): List<Effect> {
         @Suppress("UNCHECKED_CAST")
         val look = seg["look"] as? Map<String, Any?>
         @Suppress("UNCHECKED_CAST")
-        val color = (seg["color"] as? List<Number>)?.map { it.toFloat() }?.takeIf { it.size == 20 }
-        if (look == null && color == null) return emptyList()
+        var color = (seg["color"] as? List<Number>)?.map { it.toFloat() }?.takeIf { it.size == 20 }
+        @Suppress("UNCHECKED_CAST")
+        val pipMap = seg["pip"] as? Map<String, Any?>
+        val pip = pipMap?.let {
+            Pip(
+                (it["scale"] as? Number)?.toDouble() ?: 1.0,
+                (it["x"] as? Number)?.toDouble() ?: 0.0,
+                (it["y"] as? Number)?.toDouble() ?: 0.0,
+            )
+        }
+        val opacity = (seg["opacity"] as? Number)?.toFloat() ?: 1f
+        if (singleLayer && opacity < 0.999f) {
+            val base = color ?: listOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
+            color = base.mapIndexed { i, v -> if (i < 15) v * opacity else v }
+        }
+        if (look == null && color == null && pip == null) return emptyList()
         val spec = look?.let {
             Spec(
                 localStartMs = (it["localStartMs"] as? Number)?.toDouble() ?: 0.0,
@@ -47,10 +68,9 @@ object ClipEffects {
             )
         }
         val out = mutableListOf<Effect>()
-        if (spec != null && spec.inType.orEmpty().let { isMotion(it) } || spec != null && spec.outType.orEmpty().let { isMotion(it) }) {
-            out.add(AnimTransform(spec))
-        }
-        out.add(AnimColor(spec, color))
+        val motion = spec != null && (isMotion(spec.inType.orEmpty()) || isMotion(spec.outType.orEmpty()))
+        if (motion || pip != null) out.add(AnimTransform(spec, pip))
+        if (spec != null || color != null) out.add(AnimColor(spec, color))
         return out
     }
 
@@ -92,15 +112,21 @@ object ClipEffects {
         }
     }
 
-    private class AnimTransform(private val spec: Spec) : MatrixTransformation {
-        private val clock = LocalClock(spec.localStartMs)
+    private class AnimTransform(private val spec: Spec?, private val pip: Pip?) : MatrixTransformation {
+        private val clock = spec?.let { LocalClock(it.localStartMs) }
         override fun getMatrix(presentationTimeUs: Long): Matrix {
-            val l = lookAt(clock.localMs(presentationTimeUs), spec)
-            return Matrix().apply {
-                postScale(l[0].toFloat(), l[0].toFloat())
+            val m = Matrix()
+            if (spec != null && clock != null) {
+                val l = lookAt(clock.localMs(presentationTimeUs), spec)
+                m.postScale(l[0].toFloat(), l[0].toFloat())
                 // Normalleştirilmiş koordinatlar: kare genişliği 2 birim, y yukarı doğru.
-                postTranslate((2 * l[1]).toFloat(), (-2 * l[2]).toFloat())
+                m.postTranslate((2 * l[1]).toFloat(), (-2 * l[2]).toFloat())
             }
+            if (pip != null) {
+                m.postScale(pip.scale.toFloat(), pip.scale.toFloat())
+                m.postTranslate((2 * pip.x).toFloat(), (-2 * pip.y).toFloat())
+            }
+            return m
         }
     }
 

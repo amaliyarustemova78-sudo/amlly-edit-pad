@@ -36,7 +36,7 @@ class TimelinePanel extends StatefulWidget {
   /// Çizelgenin görünen genişliği (\\ ile sığdırma için).
   final ValueNotifier<double> viewportWidth;
 
-  final void Function(String assetId, int atMs) onDropMedia;
+  final void Function(String assetId, int atMs, int track) onDropMedia;
 
   final WorkspaceController controller;
   final PlaybackController playback;
@@ -51,7 +51,39 @@ class TimelinePanel extends StatefulWidget {
 class _TimelinePanelState extends State<TimelinePanel> {
   final ScrollController _scroll = ScrollController();
   double _viewport = 0;
-  final Map<int, GlobalKey> _laneKeys = {0: GlobalKey(), 1: GlobalKey()};
+  final Map<int, GlobalKey> _laneKeys = {};
+  double _dragDy = 0;
+  int? _dropTrack;
+
+  double _laneHeight(int track) => TimelineClip.isVideo(track) ? _videoHeight : _audioHeight;
+
+  double get _lanesHeight => c.trackOrder.fold(0.0, (sum, t) => sum + _laneHeight(t));
+
+  /// Dikey sürüklemede klibin bırakılacağı kanal (aynı türden, en yakın).
+  int _trackForDrag(TimelineClip clip, double dy) {
+    final order = c.trackOrder;
+    var y = 0.0;
+    var center = 0.0;
+    for (final t in order) {
+      if (t == clip.track) center = y + _laneHeight(t) / 2;
+      y += _laneHeight(t);
+    }
+    final targetY = center + dy;
+    var best = clip.track;
+    var bestDist = double.infinity;
+    y = 0;
+    for (final t in order) {
+      final mid = y + _laneHeight(t) / 2;
+      y += _laneHeight(t);
+      if (TimelineClip.isVideo(t) != clip.onVideoTrack) continue;
+      final dist = (mid - targetY).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = t;
+      }
+    }
+    return best;
+  }
   double _dragDx = 0;
   int _dragOrigin = 0;
 
@@ -164,7 +196,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
         final contentWidth = math.max(_viewport, (c.timelineEndMs / 1000 + 20) * pps);
         return SingleChildScrollView(
           child: SizedBox(
-            height: _rulerHeight + _titleHeight + _videoHeight + _audioHeight + 40,
+            height: _rulerHeight + _titleHeight + _lanesHeight + 40,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -182,8 +214,12 @@ class _TimelinePanelState extends State<TimelinePanel> {
                             children: [
                               _ruler(),
                               _titleLane(),
-                              _lane(TimelineClip.videoTrack, _videoHeight, AppColors.videoLane),
-                              _lane(TimelineClip.audioTrack, _audioHeight, AppColors.audioLane),
+                              for (final t in c.trackOrder)
+                                _lane(
+                                  t,
+                                  _laneHeight(t),
+                                  TimelineClip.isVideo(t) ? AppColors.videoLane : AppColors.audioLane,
+                                ),
                               if (c.clips.isEmpty)
                                 const Padding(
                                   padding: EdgeInsets.only(left: 12, top: 10),
@@ -199,7 +235,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                             builder: (context, ms, child) => Positioned(
                               left: ms / 1000 * pps - 1,
                               top: 0,
-                              height: _rulerHeight + _titleHeight + _videoHeight + _audioHeight,
+                              height: _rulerHeight + _titleHeight + _lanesHeight,
                               child: child!,
                             ),
                             child: IgnorePointer(
@@ -243,8 +279,20 @@ class _TimelinePanelState extends State<TimelinePanel> {
           ),
         ),
         header('T1', Icons.title, _titleHeight),
-        header('V1', Icons.videocam_outlined, _videoHeight),
-        header('A1', Icons.graphic_eq, _audioHeight),
+        for (final t in c.trackOrder)
+          header(
+            TimelineClip.label(t),
+            TimelineClip.isVideo(t) ? Icons.videocam_outlined : Icons.graphic_eq,
+            _laneHeight(t),
+          ),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          _TrackButton(
+            label: '+V',
+            tip: 'Görüntü kanalı ekle (en fazla 3). Üstteki kanal alttakinin önünde görünür.',
+            onTap: () => c.addTrack(video: true),
+          ),
+          _TrackButton(label: '+A', tip: 'Ses kanalı ekle (en fazla 3).', onTap: () => c.addTrack(video: false)),
+        ]),
       ]),
     );
   }
@@ -272,13 +320,14 @@ class _TimelinePanelState extends State<TimelinePanel> {
 
   Widget _lane(int track, double height, Color color) {
     final laneClips = c.clips.where((clip) => clip.track == track).toList();
-    final key = _laneKeys[track]!;
+    final key = _laneKeys.putIfAbsent(track, GlobalKey.new);
+    final dropping = _dropTrack == track;
     return DragTarget<String>(
       onAcceptWithDetails: (details) {
         final box = key.currentContext?.findRenderObject() as RenderBox?;
         if (box == null) return;
         final local = box.globalToLocal(details.offset);
-        widget.onDropMedia(details.data, _msAt(local.dx - 60 < 0 ? 0 : local.dx - 60));
+        widget.onDropMedia(details.data, _msAt(local.dx - 60 < 0 ? 0 : local.dx - 60), track);
       },
       builder: (context, candidates, rejected) => GestureDetector(
       key: key,
@@ -290,7 +339,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
       child: Container(
         height: height,
         decoration: BoxDecoration(
-          color: candidates.isNotEmpty ? Color.lerp(color, AppColors.accent, 0.25) : color,
+          color: candidates.isNotEmpty || dropping ? Color.lerp(color, AppColors.accent, 0.25) : color,
           border: const Border(bottom: BorderSide(color: AppColors.border)),
         ),
         child: Stack(
@@ -539,6 +588,25 @@ class _TimelinePanelState extends State<TimelinePanel> {
       },
       onHorizontalDragEnd: (_) => c.endMove(),
       onHorizontalDragCancel: c.endMove,
+      onVerticalDragStart: (_) {
+        p.pause();
+        c.selectClip(clip.id);
+        _dragDy = 0;
+      },
+      onVerticalDragUpdate: (d) {
+        _dragDy += d.delta.dy;
+        final target = _trackForDrag(clip, _dragDy);
+        if (target != _dropTrack) setState(() => _dropTrack = target);
+      },
+      onVerticalDragEnd: (_) {
+        final target = _dropTrack;
+        setState(() => _dropTrack = null);
+        if (target != null && target != clip.track) {
+          c.beginMove(clip.id);
+          c.endMove(clip.id, target);
+        }
+      },
+      onVerticalDragCancel: () => setState(() => _dropTrack = null),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -622,4 +690,31 @@ class RulerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant RulerPainter oldDelegate) => true;
+}
+
+
+class _TrackButton extends StatelessWidget {
+  const _TrackButton({required this.label, required this.tip, required this.onTap});
+
+  final String label;
+  final String tip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tip(
+      data: TipData('Kanal ekle', tip),
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          width: 32,
+          height: 24,
+          margin: const EdgeInsets.only(top: 4),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(border: Border.all(color: AppColors.border), borderRadius: BorderRadius.circular(4)),
+          child: Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+        ),
+      ),
+    );
+  }
 }

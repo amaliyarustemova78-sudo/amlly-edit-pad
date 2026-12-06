@@ -7,6 +7,7 @@ import 'package:amlly_edit_pad/models/timeline_clip.dart';
 import 'package:amlly_edit_pad/services/export_service.dart';
 import 'package:amlly_edit_pad/models/title_clip.dart';
 import 'package:amlly_edit_pad/models/look.dart';
+import 'package:amlly_edit_pad/models/render_plan.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -117,21 +118,30 @@ void main() {
     expect(back.volume, 1);
   });
 
-  test('yazılar parçaları böler', () {
+  test('çapraz geçiş planı', () {
     final asset = MediaAsset(
-        id: 'a', uri: 'content://v', name: 'v.mp4', kind: MediaKind.video, importedAt: DateTime(2026), durationMs: 10000);
-    final clips = [TimelineClip(id: '1', assetId: 'a', track: 0, startMs: 0, inMs: 0, outMs: 6000)];
-    final title = TitleClip.template('altyazi', id: 't', startMs: 2000)..durationMs = 2000;
-    final segs = buildSegments(
-        clips: clips, track: 0, fromMs: 0, toMs: 6000, assetOf: (_) => asset, titles: [title]);
-    expect(segs.length, 3);
-    expect(segs[0]['titles'], isNull);
-    expect((segs[1]['titles'] as List).length, 1);
-    expect(segs[1]['inMs'], 2000);
-    expect(segs[1]['outMs'], 4000);
-    final back = TitleClip.fromJson(title.toJson());
-    expect(back.text, 'Altyazı metni');
-    expect(back.y, 0.92);
+        id: 'a', uri: 'content://v', name: 'v.mp4', kind: MediaKind.video, importedAt: DateTime(2026), durationMs: 20000);
+    final a = TimelineClip(id: '1', assetId: 'a', track: 0, startMs: 0, inMs: 0, outMs: 4000)
+      ..outAnim = 'dissolve'
+      ..outAnimMs = 1000;
+    final b = TimelineClip(id: '2', assetId: 'a', track: 0, startMs: 4000, inMs: 5000, outMs: 9000)
+      ..inAnim = 'dissolve'
+      ..inAnimMs = 1000;
+    final v2 = TimelineClip(id: '3', assetId: 'a', track: 2, startMs: 1000, inMs: 0, outMs: 2000, tScale: 0.35);
+    final plan = buildPlan([a, b, v2], (_) => asset);
+    expect(plan.map((l) => l.key).toList(), ['v0', 'v0d', 'v2']);
+    final d = plan[1].items.single;
+    expect(d.startMs, 3000);
+    expect(d.sourceStartMs, 4000);
+    expect(d.alphaAt(3500), closeTo(0.5, 0.01));
+    final segs = segmentsFor(plan[2], fromMs: 0, toMs: 9000, assetOf: (_) => asset);
+    expect(segs.map((s) => s['type']).toList(), ['gap', 'clip', 'gap']);
+    expect((segs[1]['pip'] as Map)['scale'], 0.35);
+    final sched = scheduleFor(plan[1], fromMs: 0, toMs: 9000);
+    expect(sched.single['a0'], 0);
+    expect(sched.single['a1'], 1);
+    expect(TimelineClip.label(2), 'V2');
+    expect(TimelineClip.label(3), 'A2');
   });
 
   test('geçiş ve renk', () {

@@ -15,6 +15,10 @@ import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.OverlaySettings
+import androidx.media3.common.VideoCompositorSettings
+import androidx.media3.common.util.Size
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
@@ -23,7 +27,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
-import androidx.media3.effect.TextureOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -69,47 +72,45 @@ class TimelineExporter(
         fileName = sanitize(spec["fileName"] as? String ?: "AmllyEdit") + ".mp4"
 
         @Suppress("UNCHECKED_CAST")
-        val video = spec["video"] as List<Map<String, Any?>>
+        val layers = spec["layers"] as List<Map<String, Any?>>
         @Suppress("UNCHECKED_CAST")
-        val audio = (spec["audio"] as? List<Map<String, Any?>>) ?: emptyList()
-        if (video.isEmpty()) {
-            onFail("Görüntü kanalında (V1) klip yok")
+        val audioLayers = (spec["audio"] as? List<List<Map<String, Any?>>>) ?: emptyList()
+        @Suppress("UNCHECKED_CAST")
+        val titles = (spec["titles"] as? List<Map<String, Any?>>) ?: emptyList()
+        if (layers.isEmpty()) {
+            onFail("Görüntü kanalında klip yok")
             return
         }
+        val singleLayer = layers.size == 1
 
-        val videoEffects: List<Effect> = listOf(
+        val baseEffects: List<Effect> = listOf(
             Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT),
             FrameDropEffect.createDefaultFrameDropEffect(fps),
         )
-        val effects = Effects(emptyList<AudioProcessor>(), videoEffects)
         val black = blackFrame()
 
-        val renderer = TitleRenderer(context, width, height)
-        val videoItems = video.map { seg ->
+        fun videoSequence(layer: Map<String, Any?>): EditedMediaItemSequence {
             @Suppress("UNCHECKED_CAST")
-            val titles = seg["titles"] as? List<Map<String, Any?>>
-            val lookEffects = ClipEffects.build(seg)
-            val segEffects: List<Effect> = if (titles.isNullOrEmpty()) {
-                videoEffects + lookEffects
-            } else {
-                val overlay: TextureOverlay = BitmapOverlay.createStaticBitmapOverlay(renderer.render(titles))
-                videoEffects + lookEffects + OverlayEffect(listOf(overlay))
+            val segments = layer["segments"] as List<Map<String, Any?>>
+            val withAudio = layer["audio"] != false
+            val items = segments.map { seg ->
+                val itemEffects = baseEffects + ClipEffects.build(seg, singleLayer)
+                val effects = Effects(emptyList<AudioProcessor>(), itemEffects)
+                when (seg["type"]) {
+                    "gap" -> imageItem(Uri.fromFile(black), "image/png", seg.long("durationMs"), fps, effects)
+                    "image" -> imageItem(Uri.parse(seg["uri"] as String), seg["mime"] as? String ?: "image/jpeg",
+                        seg.long("durationMs"), fps, effects)
+                    else -> editedClip(if (withAudio) seg else seg + ("muted" to true), itemEffects, removeVideo = false)
+                }
             }
-            val itemEffects =
-                if (titles.isNullOrEmpty() && lookEffects.isEmpty()) effects else Effects(emptyList<AudioProcessor>(), segEffects)
-            when (seg["type"]) {
-                "gap" -> imageItem(Uri.fromFile(black), "image/png", seg.long("durationMs"), fps, itemEffects)
-                "image" -> imageItem(Uri.parse(seg["uri"] as String), seg["mime"] as? String ?: "image/jpeg",
-                    seg.long("durationMs"), fps, itemEffects)
-                else -> editedClip(seg, segEffects, removeVideo = false)
-            }
+            val types = if (withAudio) setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO) else setOf(C.TRACK_TYPE_VIDEO)
+            return EditedMediaItemSequence.Builder(types).addItems(items).build()
         }
-        val sequences = mutableListOf(
-            EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
-                .addItems(videoItems)
-                .build()
-        )
-        if (audio.any { it["type"] != "gap" }) {
+
+        // Birleştiricide ilk dizi en üstte çizilir: katmanlar üstten alta sıralanır.
+        val ordered = layers.reversed()
+        val sequences = ordered.map { videoSequence(it) }.toMutableList()
+        for (audio in audioLayers) {
             val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
             for (seg in audio) {
                 if (seg["type"] == "gap") {
@@ -120,7 +121,18 @@ class TimelineExporter(
             }
             sequences.add(builder.build())
         }
-        val composition = Composition.Builder(sequences).build()
+
+        val compositionBuilder = Composition.Builder(sequences)
+        if (!singleLayer) {
+            @Suppress("UNCHECKED_CAST")
+            val schedules = ordered.map { (it["schedule"] as? List<Map<String, Any?>>) ?: emptyList() }
+            compositionBuilder.setVideoCompositorSettings(LayerCompositor(width, height, schedules))
+        }
+        if (titles.isNotEmpty()) {
+            val overlay = TitleTrackOverlay(TitleRenderer(context, width, height), titles)
+            compositionBuilder.setEffects(Effects(emptyList<AudioProcessor>(), listOf<Effect>(OverlayEffect(listOf(overlay)))))
+        }
+        val composition = compositionBuilder.build()
 
         val encoder = DefaultEncoderFactory.Builder(context)
             .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
@@ -299,4 +311,47 @@ class TimelineExporter(
     }
 
     private fun Map<String, Any?>.long(key: String): Long = (this[key] as? Number)?.toLong() ?: 0L
+}
+
+/** Katmanların birleştirilmesi: çıkış boyutu sabit, saydamlık çizelgeden (parça dışında 0). */
+@OptIn(markerClass = [UnstableApi::class])
+private class LayerCompositor(
+    private val width: Int,
+    private val height: Int,
+    private val schedules: List<List<Map<String, Any?>>>,
+) : VideoCompositorSettings {
+    override fun getOutputSize(inputSizes: List<Size>): Size = Size(width, height)
+
+    override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+        val ms = presentationTimeUs / 1000.0
+        val schedule = schedules.getOrNull(inputId) ?: return StaticOverlaySettings.Builder().build()
+        var alpha = 0f
+        for (e in schedule) {
+            val start = (e["start"] as Number).toDouble()
+            val end = (e["end"] as Number).toDouble()
+            if (ms >= start && ms < end) {
+                val a0 = (e["a0"] as Number).toDouble()
+                val a1 = (e["a1"] as Number).toDouble()
+                val p = if (end > start) (ms - start) / (end - start) else 1.0
+                alpha = (a0 + (a1 - a0) * p).toFloat().coerceIn(0f, 1f)
+            }
+        }
+        return StaticOverlaySettings.Builder().setAlphaScale(alpha).build()
+    }
+}
+
+/** Yazı kanalı: birleştirmeden sonra, o anda ekranda olan yazıları kareye basar. */
+@OptIn(markerClass = [UnstableApi::class])
+private class TitleTrackOverlay(
+    private val renderer: TitleRenderer,
+    private val titles: List<Map<String, Any?>>,
+) : BitmapOverlay() {
+    override fun getBitmap(presentationTimeUs: Long): Bitmap {
+        val ms = presentationTimeUs / 1000.0
+        @Suppress("UNCHECKED_CAST")
+        val active = titles.filter {
+            ms >= (it["start"] as Number).toDouble() && ms < (it["end"] as Number).toDouble()
+        }.map { it["spec"] as Map<String, Any?> }
+        return renderer.render(active)
+    }
 }

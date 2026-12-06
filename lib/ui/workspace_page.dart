@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../app/theme.dart';
 import '../app/version.dart';
+import '../models/timeline_clip.dart';
 import '../state/playback_controller.dart';
 import '../state/workspace_controller.dart';
 import 'export_dialog.dart';
@@ -356,6 +357,16 @@ class _WorkspacePageState extends State<WorkspacePage> {
                 item(Icons.select_all, 'Tümünü seç', 'Ctrl+A', _selectAll),
                 item(Icons.crop, 'Klibi giriş/çıkış olarak işaretle', 'X', _markClip),
                 item(Icons.volume_off_outlined, 'Sesi kapat / aç', 'Shift+S', _toggleMute),
+                for (final t in c.trackOrder)
+                  if (c.selectedClip != null &&
+                      c.selectedClip!.onVideoTrack == TimelineClip.isVideo(t) &&
+                      c.selectedClip!.track != t)
+                    item(Icons.swap_vert, '${TimelineClip.label(t)} kanalına taşı', '', () => c.moveSelectionToTrack(t)),
+                if (c.selectedClip != null &&
+                    c.selectedClip!.onVideoTrack &&
+                    c.videoTrackCount < TimelineClip.maxTracksPerKind)
+                  item(Icons.layers_outlined, 'Yeni üst kanala taşı (V${c.videoTrackCount + 1})', '',
+                      () => c.moveSelectionToTrack(c.videoTrackCount * 2)),
                 item(Icons.call_split, 'Sesi ayır (A1\'e)', 'Ctrl+Shift+D', _detachAudio),
                 item(Icons.delete_outline, 'Sil', 'Delete', () => _deleteSelection(), danger: true),
                 item(Icons.delete_sweep_outlined, 'Sil ve boşluğu kapat', 'Shift+Delete',
@@ -403,9 +414,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
     if (!c.splitAtPlayhead()) _toast('Bölmek için oynatma kafasını bir klibin üstüne getir');
   }
 
-  void _addToTimeline(String id, {int? atMs}) {
+  void _addToTimeline(String id, {int? atMs, int? track}) {
     _playback.pause();
-    if (c.addToTimeline(id, atMs: atMs)) {
+    if (c.addToTimeline(id, atMs: atMs, track: track)) {
       final clip = c.selectedClip;
       if (clip != null) {
         _playback.setMode(PreviewMode.program);
@@ -595,7 +606,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
         onAddSelected: _addSelected,
         onSplit: _split,
         onDeleteClip: _deleteSelection,
-        onDropMedia: (id, ms) => _addToTimeline(id, atMs: ms),
+        onDropMedia: (id, ms, track) => _addToTimeline(id, atMs: ms, track: track),
         onClipMenu: _clipMenu,
         viewportWidth: _timelineViewport,
       ),
