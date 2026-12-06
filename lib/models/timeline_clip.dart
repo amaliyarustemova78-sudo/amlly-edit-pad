@@ -1,3 +1,5 @@
+import 'speed_curve.dart';
+
 /// Dönüştürme anahtar karesi: klibin başından [t] ms sonra ölçek, konum ve saydamlık.
 class Keyframe {
   Keyframe({required this.t, this.scale = 1, this.x = 0, this.y = 0, this.opacity = 1});
@@ -53,7 +55,13 @@ class TimelineClip {
     this.fadeInMs = 0,
     this.fadeOutMs = 0,
     List<Keyframe>? keyframes,
-  }) : keyframes = keyframes ?? <Keyframe>[];
+    this.speedCurve,
+    List<(int, double)>? duck,
+    this.chroma,
+    this.chromaSimilarity = 0.12,
+    this.chromaSoftness = 5,
+  })  : keyframes = keyframes ?? <Keyframe>[],
+        duck = duck ?? <(int, double)>[];
 
   factory TimelineClip.fromJson(Map<String, Object?> j) {
     int n(Object? v) => v is num ? v.toInt() : 0;
@@ -88,6 +96,15 @@ class TimelineClip {
           for (final k in j['keyframes'] as List)
             if (k is Map) Keyframe.fromJson(k.cast<String, Object?>()),
       ]..sort((a, b) => a.t.compareTo(b.t)),
+      speedCurve: j['speedCurve'] as String?,
+      duck: [
+        if (j['duck'] is List)
+          for (final p in j['duck'] as List)
+            if (p is List && p.length == 2) ((p[0] as num).toInt(), (p[1] as num).toDouble()),
+      ],
+      chroma: j['chroma'] as String?,
+      chromaSimilarity: (j['chromaSimilarity'] as num?)?.toDouble() ?? 0.12,
+      chromaSoftness: (j['chromaSoftness'] as num?)?.toDouble() ?? 5,
     );
   }
 
@@ -184,11 +201,92 @@ class TimelineClip {
     return g;
   }
 
+  /// Eğri hız şablonu (speed_curve.dart); null ise sabit [speed].
+  String? speedCurve;
+
+  /// Otomatik ses kısma zarfı: (klip içi ms, kazanç) noktaları; boşsa etkisiz.
+  final List<(int, double)> duck;
+
+  /// Yeşil/mavi ekran silme: 'green' / 'blue' / null; benzerlik eşiği ve yumuşaklık.
+  String? chroma;
+  double chromaSimilarity;
+  double chromaSoftness;
+
+  List<double>? _table;
+  String? _tableKey;
+
+  /// Eğri hızlı klipler için birikimli zaman tablosu (önbellekli).
+  List<double>? get _speedTable {
+    final preset = speedCurveByKey(speedCurve);
+    if (preset == null) return null;
+    final key = '${preset.key}|$sourceLengthMs|$speed';
+    if (_tableKey != key) {
+      _table = buildSpeedTable(preset.points, sourceLengthMs, speed);
+      _tableKey = key;
+    }
+    return _table;
+  }
+
   int get sourceLengthMs => outMs - inMs;
-  int get durationMs => (sourceLengthMs / speed).round();
+  int get durationMs {
+    final t = _speedTable;
+    return t == null ? (sourceLengthMs / speed).round() : t.last.round();
+  }
 
   /// Çizelgedeki bir anın kaynak dosyadaki karşılığı.
-  int sourceAt(int timelineMs) => inMs + ((timelineMs - startMs) * speed).round();
+  int sourceAt(int timelineMs) {
+    final local = timelineMs - startMs;
+    final t = _speedTable;
+    if (t == null) return inMs + (local * speed).round();
+    final n = t.length - 1;
+    if (local <= 0) return inMs + (local * speed).round();
+    if (local >= t.last) return outMs + ((local - t.last) * speed).round();
+    var lo = 0, hi = n;
+    while (hi - lo > 1) {
+      final mid = (lo + hi) >> 1;
+      if (t[mid] <= local) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    final span = t[lo + 1] - t[lo];
+    final frac = span <= 0 ? 0.0 : (local - t[lo]) / span;
+    return inMs + ((lo + frac) / n * sourceLengthMs).round();
+  }
+
+  /// Kaynak konumunun klip içindeki çizelge karşılığı (ms).
+  int localAtSource(int sourceMs) {
+    final t = _speedTable;
+    if (t == null) return ((sourceMs - inMs) / speed).round();
+    final n = t.length - 1;
+    final u = ((sourceMs - inMs) / sourceLengthMs * n).clamp(0.0, n.toDouble());
+    final i = u.floor().clamp(0, n - 1);
+    return (t[i] + (u - i) * (t[i + 1] - t[i])).round();
+  }
+
+  /// Klip içi andaki oynatma hızı.
+  double speedAtLocal(int localMs) {
+    final preset = speedCurveByKey(speedCurve);
+    if (preset == null || sourceLengthMs <= 0) return speed;
+    final u = ((sourceAt(startMs + localMs) - inMs) / sourceLengthMs).clamp(0.0, 1.0);
+    return curveSpeedAt(preset.points, u) * speed;
+  }
+
+  /// Otomatik ses kısma kazancı.
+  double duckGainAt(int localMs) {
+    if (duck.isEmpty) return 1;
+    if (localMs <= duck.first.$1) return duck.first.$2;
+    for (var i = 0; i < duck.length - 1; i++) {
+      final a = duck[i];
+      final b = duck[i + 1];
+      if (localMs <= b.$1) {
+        final span = b.$1 - a.$1;
+        return span <= 0 ? b.$2 : a.$2 + (b.$2 - a.$2) * (localMs - a.$1) / span;
+      }
+    }
+    return duck.last.$2;
+  }
   int get endMs => startMs + durationMs;
   bool contains(int ms) => ms >= startMs && ms < endMs;
 
@@ -219,6 +317,11 @@ class TimelineClip {
         fadeInMs: fadeInMs,
         fadeOutMs: fadeOutMs,
         keyframes: [for (final k in keyframes) k.copy()],
+        speedCurve: speedCurve,
+        duck: [...duck],
+        chroma: chroma,
+        chromaSimilarity: chromaSimilarity,
+        chromaSoftness: chromaSoftness,
       );
 
   Map<String, Object?> toJson() => {
@@ -248,5 +351,12 @@ class TimelineClip {
         'fadeInMs': fadeInMs,
         'fadeOutMs': fadeOutMs,
         'keyframes': [for (final k in keyframes) k.toJson()],
+        'speedCurve': speedCurve,
+        'duck': [
+          for (final p in duck) [p.$1, p.$2],
+        ],
+        'chroma': chroma,
+        'chromaSimilarity': chromaSimilarity,
+        'chromaSoftness': chromaSoftness,
       };
 }

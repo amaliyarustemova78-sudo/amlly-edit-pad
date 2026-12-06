@@ -79,6 +79,28 @@ class WorkspaceController extends ChangeNotifier {
     return null;
   }
 
+  Future<Uint8List?> _loadWave(String id) async {
+    final asset = _find(id);
+    if (asset == null || asset.offline || !(asset.hasAudio || asset.kind == MediaKind.audio)) return null;
+    final file = File(_store.wavePathFor(id));
+    try {
+      if (await file.exists()) return await file.readAsBytes();
+      final data = await NativeMedia.waveform(asset.uri, perSecond: wavePerSecond);
+      if (data != null && data.isNotEmpty) await file.writeAsBytes(data, flush: true);
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Ses araçları için dalgayı bekleyerek getirir.
+  Future<Uint8List?> waveNow(String assetId) async {
+    if (_waves.containsKey(assetId)) return _waves[assetId];
+    final data = await _loadWave(assetId);
+    _waves[assetId] = data;
+    return data;
+  }
+
   Future<void> _pumpWaves() async {
     if (_waveBusy) return;
     _waveBusy = true;
@@ -87,22 +109,8 @@ class WorkspaceController extends ChangeNotifier {
     try {
       while (_waveQueue.isNotEmpty && !_disposed) {
         final id = _waveQueue.removeAt(0);
-        final asset = _find(id);
-        Uint8List? data;
-        if (asset != null && (asset.hasAudio || asset.kind == MediaKind.audio) && !asset.offline) {
-          final file = File(_store.wavePathFor(id));
-          try {
-            if (await file.exists()) {
-              data = await file.readAsBytes();
-            } else {
-              data = await NativeMedia.waveform(asset.uri, perSecond: wavePerSecond);
-              if (data != null && data.isNotEmpty) await file.writeAsBytes(data, flush: true);
-            }
-          } catch (_) {
-            data = null;
-          }
-        }
-        _waves[id] = data;
+        if (_waves.containsKey(id)) continue;
+        _waves[id] = await _loadWave(id);
         _notify();
       }
     } finally {
@@ -127,6 +135,7 @@ class WorkspaceController extends ChangeNotifier {
   int _trimStart = 0;
   int _trimIn = 0;
   int _trimOut = 0;
+  double _trimSpeed = 1;
   FocusArea _focus = FocusArea.media;
   final List<String> _undo = <String>[];
   final List<String> _redo = <String>[];
@@ -362,7 +371,16 @@ class WorkspaceController extends ChangeNotifier {
     if (target == null || ms - target.startMs < 40 || target.endMs - ms < 40) return false;
     _record();
     final cut = target.sourceAt(ms);
+    final curved = _curveSpeeds(target, ms, cut);
     final second = target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null;
+    if (curved != null) {
+      target
+        ..speedCurve = null
+        ..speed = curved.$1;
+      second
+        ..speedCurve = null
+        ..speed = curved.$2;
+    }
     _shiftKeyframes(second, ms - target.startMs);
     target
       ..outMs = cut
@@ -474,6 +492,14 @@ class WorkspaceController extends ChangeNotifier {
     }
     _changed();
     return targets.length;
+  }
+
+  /// Eğri hızlı klip bölünürken iki yarı, süreleri korunacak şekilde sabit ortalama hıza çevrilir.
+  (double, double)? _curveSpeeds(TimelineClip c, int ms, int cut) {
+    if (c.speedCurve == null) return null;
+    final d1 = math.max(1, ms - c.startMs);
+    final d2 = math.max(1, c.endMs - ms);
+    return ((cut - c.inMs) / d1, (c.outMs - cut) / d2);
   }
 
   /// Bölmede ikinci yarının anahtar karelerini yeni başlangıca göre kaydırır.
@@ -752,10 +778,18 @@ class WorkspaceController extends ChangeNotifier {
     final target = clipAt(track, ms);
     if (target == null || ms <= target.startMs || ms >= target.endMs) return;
     final cut = target.sourceAt(ms);
-    _doc.clips.insert(
-      _doc.clips.indexOf(target) + 1,
-      _shiftKeyframes(target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null, ms - target.startMs),
-    );
+    final curved = _curveSpeeds(target, ms, cut);
+    final second =
+        _shiftKeyframes(target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null, ms - target.startMs);
+    if (curved != null) {
+      target
+        ..speedCurve = null
+        ..speed = curved.$1;
+      second
+        ..speedCurve = null
+        ..speed = curved.$2;
+    }
+    _doc.clips.insert(_doc.clips.indexOf(target) + 1, second);
     target
       ..outMs = cut
       ..outAnim = null;
@@ -1132,6 +1166,237 @@ class WorkspaceController extends ChangeNotifier {
     _changed();
   }
 
+  // ---------------- Ses araçları ----------------
+
+  /// Bir klibin çizelge anındaki ses tepe değeri (0–1); dalga yoksa null.
+  double? _peakAt(TimelineClip c, Uint8List wave, int timelineMs) {
+    final src = c.sourceAt(timelineMs);
+    final i = (src * wavePerSecond / 1000).floor();
+    if (i < 0 || i >= wave.length) return null;
+    return wave[i] / 255 * (c.muted ? 0 : c.volume.clamp(0.0, 1.0));
+  }
+
+  /// Otomatik ses kısma: görüntü kanallarındaki konuşma/ses sürerken müzik kliplerini [level] seviyesine indirir.
+  /// Hedef: seçili ses klipleri, yoksa ses kanallarındaki bütün klipler. Dönen değer: işlenen klip sayısı.
+  Future<int> autoDuck({double level = 0.25, double sensitivity = 0.12}) async {
+    var targets = _editTargets.where((c) => !c.onVideoTrack).toList();
+    if (targets.isEmpty) targets = _doc.clips.where((c) => !c.onVideoTrack).toList();
+    final voices = _doc.clips.where((c) => c.onVideoTrack && !c.muted).toList();
+    if (targets.isEmpty || voices.isEmpty) return 0;
+    final waves = <String, Uint8List?>{};
+    for (final v in voices) {
+      waves[v.assetId] ??= await waveNow(v.assetId);
+    }
+    const step = 20;
+    final end = timelineEndMs;
+    final active = List<bool>.filled(end ~/ step + 1, false);
+    for (var i = 0; i < active.length; i++) {
+      final t = i * step;
+      for (final v in voices) {
+        final w = waves[v.assetId];
+        if (w == null || !v.contains(t)) continue;
+        final p = _peakAt(v, w, t);
+        if (p != null && p >= sensitivity) {
+          active[i] = true;
+          break;
+        }
+      }
+    }
+    // Kısa duraklamaları doldur (400 ms) ve kenarları genişlet (250 ms): müzik kelime aralarında zıplamasın.
+    final filled = List<bool>.of(active);
+    var lastOn = -100000;
+    for (var i = 0; i < active.length; i++) {
+      if (active[i]) {
+        if ((i - lastOn) * step <= 400) {
+          for (var k = lastOn + 1; k < i; k++) {
+            filled[k] = true;
+          }
+        }
+        lastOn = i;
+      }
+    }
+    final mask = List<bool>.filled(filled.length, false);
+    const pad = 250 ~/ step;
+    for (var i = 0; i < filled.length; i++) {
+      if (!filled[i]) continue;
+      for (var k = math.max(0, i - pad); k <= math.min(filled.length - 1, i + pad); k++) {
+        mask[k] = true;
+      }
+    }
+    _record();
+    const ramp = 200;
+    for (final c in targets) {
+      final pts = <(int, double)>[];
+      bool on(int localMs) {
+        final i = (c.startMs + localMs) ~/ step;
+        return i >= 0 && i < mask.length && mask[i];
+      }
+
+      var state = on(0);
+      pts.add((0, state ? level : 1.0));
+      for (var t = step; t <= c.durationMs; t += step) {
+        final now = on(t);
+        if (now != state) {
+          final from = state ? level : 1.0;
+          final to = now ? level : 1.0;
+          final a = math.max(pts.last.$1, t - ramp ~/ 2);
+          pts.add((a, from));
+          pts.add((a + ramp, to));
+          state = now;
+        }
+      }
+      c.duck
+        ..clear()
+        ..addAll(pts.length <= 1 && pts.first.$2 == 1 ? const [] : pts);
+    }
+    _changed();
+    return targets.length;
+  }
+
+  void clearDucking() {
+    final targets = _doc.clips.where((c) => c.duck.isNotEmpty).toList();
+    if (targets.isEmpty) return;
+    _record();
+    for (final c in targets) {
+      c.duck.clear();
+    }
+    _changed();
+  }
+
+  /// Sessizlikleri sil: seçili kliplerde [minSilenceMs]'den uzun sessiz bölümleri çıkarır, boşluğu kapatır.
+  /// Dönen değer: (silinen bölüm sayısı, kazanılan süre ms).
+  Future<(int, int)> removeSilences({double threshold = 0.08, int minSilenceMs = 500, int paddingMs = 120}) async {
+    final targets = _editTargets.where((c) {
+      final a = _find(c.assetId);
+      return a != null && a.kind != MediaKind.image && (a.hasAudio || a.kind == MediaKind.audio);
+    }).toList()
+      ..sort((a, b) => b.startMs.compareTo(a.startMs));
+    if (targets.isEmpty) return (0, 0);
+    final plans = <TimelineClip, List<(int, int)>>{};
+    for (final c in targets) {
+      final w = await waveNow(c.assetId);
+      if (w == null) continue;
+      const bucket = 1000 ~/ wavePerSecond;
+      final keep = <(int, int)>[];
+      var silenceStart = -1;
+      var segStart = c.inMs;
+      for (var src = c.inMs; src <= c.outMs; src += bucket) {
+        final i = (src * wavePerSecond / 1000).floor();
+        final loud = i >= 0 && i < w.length && w[i] / 255 >= threshold;
+        if (!loud && silenceStart < 0) silenceStart = src;
+        if ((loud || src + bucket > c.outMs) && silenceStart >= 0) {
+          final silenceEnd = loud ? src : c.outMs;
+          if (silenceEnd - silenceStart >= minSilenceMs) {
+            final a = segStart;
+            final b = math.min(c.outMs, silenceStart + paddingMs);
+            if (b - a >= 80) keep.add((a, b));
+            segStart = loud ? math.max(c.inMs, silenceEnd - paddingMs) : c.outMs;
+          }
+          silenceStart = -1;
+        }
+      }
+      if (c.outMs - segStart >= 80) keep.add((segStart, c.outMs));
+      if (keep.length == 1 && keep.first.$1 == c.inMs && keep.first.$2 == c.outMs) continue;
+      plans[c] = keep;
+    }
+    if (plans.isEmpty) return (0, 0);
+    _record();
+    var removedParts = 0;
+    var saved = 0;
+    for (final entry in plans.entries) {
+      final c = entry.key;
+      final keep = entry.value;
+      final oldEnd = c.endMs;
+      final speed = c.speedCurve == null ? c.speed : c.sourceLengthMs / math.max(1, c.durationMs);
+      final index = _doc.clips.indexOf(c);
+      _doc.clips.remove(c);
+      var cursor = c.startMs;
+      final pieces = <TimelineClip>[];
+      for (var k = 0; k < keep.length; k++) {
+        final piece = c.copyWith(id: 'k${_newId()}', startMs: cursor, inMs: keep[k].$1, outMs: keep[k].$2)
+          ..speedCurve = null
+          ..speed = speed
+          ..inAnim = k == 0 ? c.inAnim : null
+          ..outAnim = k == keep.length - 1 ? c.outAnim : null;
+        piece.keyframes.clear();
+        piece.duck.clear();
+        pieces.add(piece);
+        cursor = piece.endMs;
+      }
+      _doc.clips.insertAll(math.min(index, _doc.clips.length), pieces);
+      final delta = oldEnd - cursor;
+      for (final o in _doc.clips) {
+        if (o.track == c.track && !pieces.contains(o) && o.startMs >= oldEnd) o.startMs -= delta;
+      }
+      removedParts += math.max(0, keep.length - 1) + (keep.isEmpty ? 1 : 0);
+      saved += delta;
+    }
+    _clipSel.clear();
+    _selectedClipId = null;
+    _changed();
+    return (removedParts, saved);
+  }
+
+  /// Ses dengeleme: kliplerin ortalama yüksekliğini aynı hedefe getirir (yaklaşık, tepe değerlerinden).
+  Future<int> normalizeAudio({double target = 0.5}) async {
+    var targets = _editTargets;
+    if (targets.isEmpty) targets = _doc.clips;
+    targets = targets.where((c) {
+      final a = _find(c.assetId);
+      return a != null && (a.hasAudio || a.kind == MediaKind.audio);
+    }).toList();
+    final levels = <TimelineClip, double>{};
+    for (final c in targets) {
+      final w = await waveNow(c.assetId);
+      if (w == null) continue;
+      final from = (c.inMs * wavePerSecond / 1000).floor().clamp(0, w.length);
+      final to = (c.outMs * wavePerSecond / 1000).ceil().clamp(0, w.length);
+      if (to - from < 5) continue;
+      final peaks = [for (var i = from; i < to; i++) w[i] / 255]..sort();
+      final top = peaks.sublist((peaks.length * 0.7).floor());
+      final level = top.reduce((a, b) => a + b) / top.length;
+      if (level > 0.01) levels[c] = level;
+    }
+    if (levels.isEmpty) return 0;
+    _record();
+    levels.forEach((c, level) {
+      c.volume = (target / level).clamp(0.2, 2.0).toDouble();
+      c.muted = false;
+    });
+    _changed();
+    return levels.length;
+  }
+
+  // ---------------- Eğri hız ve kroma ----------------
+
+  int applySpeedCurve(String? key) {
+    final targets = _editTargets.where((c) => _find(c.assetId)?.kind != MediaKind.image).toList()
+      ..sort((a, b) => b.startMs.compareTo(a.startMs));
+    if (targets.isEmpty) return 0;
+    _record();
+    for (final c in targets) {
+      final oldEnd = c.endMs;
+      c.speedCurve = key;
+      final delta = c.endMs - oldEnd;
+      if (delta == 0) continue;
+      for (final o in _doc.clips) {
+        if (!identical(o, c) && o.track == c.track && o.startMs >= oldEnd) o.startMs += delta;
+      }
+    }
+    _changed();
+    return targets.length;
+  }
+
+  void setChroma(void Function(TimelineClip c) change, {bool record = false, bool save = false}) {
+    final targets = _editTargets.where((c) => c.onVideoTrack).toList();
+    if (targets.isEmpty) return;
+    if (record) _record();
+    for (final c in targets) {
+      change(c);
+    }
+    save ? _changed() : _notify();
+  }
+
   // ---------------- Pano ----------------
 
   int copySelection() {
@@ -1189,6 +1454,7 @@ class WorkspaceController extends ChangeNotifier {
     _trimStart = clip.startMs;
     _trimIn = clip.inMs;
     _trimOut = clip.outMs;
+    _trimSpeed = clip.durationMs <= 0 ? clip.speed : clip.sourceLengthMs / clip.durationMs;
     _dragMin = 0;
     _dragMax = null;
     for (final other in _doc.clips) {
@@ -1206,7 +1472,7 @@ class WorkspaceController extends ChangeNotifier {
     if (clip == null) return;
     final asset = _find(clip.assetId);
     final sourceMax = asset == null || asset.kind == MediaKind.image ? 1 << 30 : (asset.durationMs ?? _trimOut);
-    final sp = clip.speed;
+    final sp = _trimSpeed;
     final minSource = (100 * sp).round();
     if (head) {
       final start = _snapEdge(_trimStart + deltaMs, clip);

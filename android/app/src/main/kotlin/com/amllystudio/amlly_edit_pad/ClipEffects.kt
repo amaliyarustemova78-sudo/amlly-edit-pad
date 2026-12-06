@@ -213,6 +213,9 @@ object ClipEffects {
                     for (col in 0..2) m[col * 4 + row] = c[row * 5 + col]
                     m[12 + row] = min(1f, max(-1f, c[row * 5 + 4] / 255f))
                 }
+                // Saydamlık satırı (kroma): girişte alfa 1 olduğundan alfa katsayısı ofsete eklenir.
+                for (col in 0..2) m[col * 4 + 3] = c[15 + col]
+                m[15] = c[18] + c[19] / 255f
                 return m
             }
         }

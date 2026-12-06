@@ -326,7 +326,7 @@ class PlaybackController extends ChangeNotifier {
     }
     if (lead != null && c != null) {
       final pos = c.value.position.inMilliseconds;
-      final derived = lead.startMs + ((pos - lead.sourceStartMs) / lead.clip.speed).round();
+      final derived = lead.timelineAt(pos);
       // Oynatıcı takılırsa ya da geri sıçrarsa saate göre ilerle.
       ph = (derived - ph).abs() > 600 ? ph + (dt * _rate).round() : derived;
       if (pos >= lead.clip.outMs - 15) ph = lead.endMs;
@@ -402,8 +402,9 @@ class PlaybackController extends ChangeNotifier {
       _notify();
     }
     final target = item.sourceAt(w.playhead.value);
-    final speed = (_rate > 0 ? _rate : 1) * clip.speed;
-    final fade = clip.fadeGainAt(w.playhead.value - clip.startMs);
+    final speed = ((_rate > 0 ? _rate : 1) * item.speedAt(w.playhead.value)).clamp(0.1, 16.0).toDouble();
+    final local = w.playhead.value - clip.startMs;
+    final fade = clip.fadeGainAt(local) * clip.duckGainAt(local);
     final volume = (!item.withAudio || clip.muted) ? 0.0 : (clip.volume * fade).clamp(0.0, 1.0).toDouble();
     if ((ctrl.value.volume - volume).abs() > 0.01) await ctrl.setVolume(volume);
     final slotKey = '${clip.id}@${item.startMs}';
@@ -424,7 +425,7 @@ class PlaybackController extends ChangeNotifier {
     }
     final pos = ctrl.value.position.inMilliseconds;
     if (_playing && _rate > 0) {
-      if (ctrl.value.playbackSpeed != speed) await ctrl.setPlaybackSpeed(speed);
+      if ((ctrl.value.playbackSpeed - speed).abs() > 0.04) await ctrl.setPlaybackSpeed(speed);
       if (!ctrl.value.isPlaying) await ctrl.play();
       if ((pos - target).abs() > 400 * speed) await ctrl.seekTo(Duration(milliseconds: target));
     } else {

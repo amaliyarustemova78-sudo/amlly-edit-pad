@@ -25,7 +25,16 @@ class PlanItem {
   final bool withAudio;
 
   bool contains(int ms) => ms >= startMs && ms < endMs;
-  int sourceAt(int ms) => sourceStartMs + ((ms - startMs) * clip.speed).round();
+  /// Klibin kendi aralığı mı (çapraz geçiş parçası değil): eğri hız tablosu kullanılabilir.
+  bool get isBase => startMs == clip.startMs && sourceStartMs == clip.inMs;
+
+  int sourceAt(int ms) => isBase ? clip.sourceAt(ms) : sourceStartMs + ((ms - startMs) * clip.speed).round();
+
+  /// Kaynak konumunun çizelge karşılığı.
+  int timelineAt(int sourceMs) =>
+      isBase ? clip.startMs + clip.localAtSource(sourceMs) : startMs + ((sourceMs - sourceStartMs) / clip.speed).round();
+
+  double speedAt(int ms) => isBase ? clip.speedAtLocal(ms - clip.startMs) : clip.speed;
 
   /// Saydamlık rampası × klibin kendi saydamlığı.
   double alphaAt(int ms) {

@@ -89,6 +89,11 @@ List<Map<String, Object?>> segmentsFor(
         'muted': c.muted || c.volume <= 0 || !item.withAudio,
         'fadeInMs': c.fadeInMs,
         'fadeOutMs': c.fadeOutMs,
+        if (c.duck.isNotEmpty)
+          'duck': [
+            for (final p in c.duck) [p.$1, p.$2],
+          ],
+        if (c.speedCurve != null && item.isBase) 'speedSteps': _speedSteps(item, start, end),
         'localStartMs': start - c.startMs,
         'clipDurationMs': c.durationMs,
       };
@@ -118,6 +123,23 @@ List<Map<String, Object?>> segmentsFor(
     cursor = end;
   }
   gap(toMs);
+  return out;
+}
+
+/// Eğri hızı dışa aktarma için 32 sabit hızlı basamağa böler: [parça içi kaynak ms, hız].
+List<List<num>> _speedSteps(PlanItem item, int start, int end) {
+  const n = 32;
+  final src0 = item.sourceAt(start);
+  final src1 = item.sourceAt(end);
+  final out = <List<num>>[];
+  for (var k = 0; k < n; k++) {
+    final a = src0 + (src1 - src0) * k / n;
+    final b = src0 + (src1 - src0) * (k + 1) / n;
+    final ta = item.timelineAt(a.round());
+    final tb = item.timelineAt(b.round());
+    final speed = tb > ta ? (b - a) / (tb - ta) : item.clip.speed;
+    out.add([(a - src0).round(), speed.clamp(0.05, 32.0)]);
+  }
   return out;
 }
 
@@ -198,6 +220,20 @@ class ExportService {
           'schedule': scheduleFor(l, fromMs: from, toMs: to),
         },
     ];
+    // Yeşil ekran silinmiş klip tek katmanda kalırsa saydam yerler siyaha birleşsin diye altına siyah zemin eklenir.
+    final keyed = clips.any((c) => c.onVideoTrack && c.chroma != null);
+    if (keyed && layers.length == 1) {
+      layers.insert(0, {
+        'key': 'zemin',
+        'audio': false,
+        'segments': [
+          {'type': 'gap', 'durationMs': to - from},
+        ],
+        'schedule': [
+          {'start': 0, 'end': to - from, 'a0': 1.0, 'a1': 1.0},
+        ],
+      });
+    }
     if (layers.isEmpty) {
       // Yalnızca yazı içeren kurgu: siyah zemin.
       layers.add({

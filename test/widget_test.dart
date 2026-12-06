@@ -182,4 +182,32 @@ void main() {
     expect(sched.first['a0'], 0);
     expect(sched.first['a1'], 1);
   });
+
+  test('eğri hız, kısma zarfı, kroma', () {
+    final c = TimelineClip(id: 'h', assetId: 'a', track: 0, startMs: 1000, inMs: 0, outMs: 10000, speedCurve: 'kahraman');
+    // Kahraman: çoğunlukla 2x, ortada 0,25x yavaş çekim → süre 5 sn'den uzun, 40 sn'den kısa.
+    expect(c.durationMs, greaterThan(5000));
+    expect(c.durationMs, lessThan(40000));
+    expect(c.sourceAt(1000), 0);
+    expect((c.sourceAt(c.endMs) - 10000).abs(), lessThan(20));
+    final mid = c.sourceAt(1000 + c.durationMs ~/ 3);
+    expect((c.localAtSource(mid) - c.durationMs ~/ 3).abs(), lessThan(30));
+    expect(c.speedAtLocal(0), closeTo(2, 0.01));
+    final back = TimelineClip.fromJson(c.toJson());
+    expect(back.durationMs, c.durationMs);
+
+    final d = TimelineClip(id: 'd', assetId: 'a', track: 1, startMs: 0, inMs: 0, outMs: 4000)
+      ..duck.addAll([(0, 1.0), (1000, 1.0), (1200, 0.25), (3000, 0.25), (3200, 1.0)]);
+    expect(d.duckGainAt(500), 1);
+    expect(d.duckGainAt(2000), 0.25);
+    expect(d.duckGainAt(1100), closeTo(0.625, 1e-9));
+    expect(TimelineClip.fromJson(d.toJson()).duck.length, 5);
+
+    final k = TimelineClip(id: 'k', assetId: 'a', track: 2, startMs: 0, inMs: 0, outMs: 1000, chroma: 'green');
+    final m = colorMatrixFor(k)!;
+    // Saf yeşil (0,255,0) saydam, beyaz (255,255,255) opak olmalı.
+    double alpha(double r, double g, double b) => (m[15] * r + m[16] * g + m[17] * b + m[18] * 255 + m[19]) / 255;
+    expect(alpha(0, 255, 0), lessThan(0));
+    expect(alpha(255, 255, 255), greaterThan(0.99));
+  });
 }

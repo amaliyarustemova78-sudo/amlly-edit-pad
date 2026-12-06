@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
 import '../../models/look.dart';
+import '../../models/speed_curve.dart';
 import '../../models/timeline_clip.dart';
 import '../../models/title_clip.dart';
 import '../../state/playback_controller.dart';
 import '../../state/workspace_controller.dart';
+import '../../core/format.dart';
 import '../widgets/common.dart';
 import '../widgets/title_layer.dart';
 
@@ -29,6 +31,9 @@ class _LibraryPanelState extends State<LibraryPanel> {
     (Icons.text_fields, 'Yazı'),
     (Icons.auto_awesome_motion_outlined, 'Geçiş'),
     (Icons.palette_outlined, 'Filtre'),
+    (Icons.graphic_eq, 'Ses'),
+    (Icons.speed, 'Hız'),
+    (Icons.layers_clear_outlined, 'Kroma'),
   ];
 
   @override
@@ -46,7 +51,8 @@ class _LibraryPanelState extends State<LibraryPanel> {
             borderRadius: BorderRadius.circular(6),
             border: Border.all(color: AppColors.border),
           ),
-          child: Column(
+          child: ListView(
+            padding: EdgeInsets.zero,
             children: [
               for (var i = 0; i < _tabs.length; i++)
                 _RailButton(
@@ -67,6 +73,9 @@ class _LibraryPanelState extends State<LibraryPanel> {
               _TextLibrary(controller: c, playback: p),
               _TransitionLibrary(controller: c, playback: p),
               _FilterLibrary(controller: c, playback: p),
+              _AudioTools(controller: c, playback: p),
+              _SpeedLibrary(controller: c, playback: p),
+              _ChromaPanel(controller: c, playback: p),
             ],
           ),
         ),
@@ -589,6 +598,359 @@ class _Tile extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+
+// ------------------------------------------------------------------ Ses araçları
+
+void _snack(BuildContext context, String text) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+}
+
+class _ToolCard extends StatelessWidget {
+  const _ToolCard({required this.icon, required this.title, required this.text, required this.children});
+
+  final IconData icon;
+  final String title;
+  final String text;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.raised,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Icon(icon, size: 18, color: AppColors.accent),
+          const SizedBox(width: 8),
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600))),
+        ]),
+        const SizedBox(height: 4),
+        Text(text, style: const TextStyle(fontSize: 11.5, color: AppColors.textSecondary, height: 1.35)),
+        const SizedBox(height: 6),
+        ...children,
+      ]),
+    );
+  }
+}
+
+class _AudioTools extends StatefulWidget {
+  const _AudioTools({required this.controller, required this.playback});
+
+  final WorkspaceController controller;
+  final PlaybackController playback;
+
+  @override
+  State<_AudioTools> createState() => _AudioToolsState();
+}
+
+class _AudioToolsState extends State<_AudioTools> {
+  double _duckLevel = 0.25;
+  int _silenceMode = 1;
+  double _minSilence = 0.5;
+  bool _busy = false;
+
+  WorkspaceController get c => widget.controller;
+
+  Future<void> _run(Future<String> Function() job) async {
+    if (_busy) return;
+    widget.playback.pause();
+    setState(() => _busy = true);
+    try {
+      final message = await job();
+      if (mounted) _snack(context, message);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = c.selectedClipIds.length;
+    return Panel(
+      title: 'Ses araçları',
+      icon: Icons.graphic_eq,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (_busy) const LinearProgressIndicator(minHeight: 2),
+        Expanded(
+          child: ListView(padding: const EdgeInsets.only(bottom: 10), children: [
+            _ToolCard(
+              icon: Icons.music_off_outlined,
+              title: 'Otomatik ses kısma',
+              text: 'Görüntü kanallarında konuşma ya da ses olan yerlerde, ses kanallarındaki müziği kendiliğinden kısar. '
+                  'Seçili ses kliplerine; seçim yoksa bütün ses kanallarına uygulanır.',
+              children: [
+                Row(children: [
+                  const Text('Müzik seviyesi', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  Expanded(
+                    child: Slider(
+                      value: _duckLevel,
+                      min: 0.05,
+                      max: 0.6,
+                      onChanged: (v) => setState(() => _duckLevel = v),
+                    ),
+                  ),
+                  Text('%${(_duckLevel * 100).round()}', style: const TextStyle(fontSize: 12)),
+                ]),
+                Row(children: [
+                  Expanded(
+                    child: FilledButton.tonal(
+                      onPressed: _busy
+                          ? null
+                          : () => _run(() async {
+                                final n = await c.autoDuck(level: _duckLevel);
+                                return n == 0
+                                    ? 'Ses kanalında müzik ya da görüntü kanalında sesli klip yok'
+                                    : '$n müzik klibine otomatik ses kısma uygulandı';
+                              }),
+                      child: const Text('Uygula'),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton(onPressed: _busy ? null : c.clearDucking, child: const Text('Kaldır')),
+                ]),
+              ],
+            ),
+            _ToolCard(
+              icon: Icons.content_cut,
+              title: 'Sessizlikleri sil',
+              text: 'Seçili kliplerdeki sessiz bölümleri kesip çıkarır ve boşlukları kapatır; konuşma videoları için. '
+                  '${selected == 0 ? 'Önce zaman çizelgesinde klip seç.' : '$selected klip seçili.'} Ctrl+Z ile geri alınır.',
+              children: [
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final m in const [(0, 'Hassas'), (1, 'Normal'), (2, 'Sert')])
+                    ChoiceChip(
+                      label: Text(m.$2, style: const TextStyle(fontSize: 11.5)),
+                      selected: _silenceMode == m.$1,
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _silenceMode = m.$1),
+                    ),
+                ]),
+                Row(children: [
+                  const Text('En kısa sessizlik', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                  Expanded(
+                    child: Slider(
+                      value: _minSilence,
+                      min: 0.2,
+                      max: 2,
+                      divisions: 18,
+                      onChanged: (v) => setState(() => _minSilence = v),
+                    ),
+                  ),
+                  Text('${_minSilence.toStringAsFixed(1).replaceAll('.', ',')} sn', style: const TextStyle(fontSize: 12)),
+                ]),
+                FilledButton.tonal(
+                  onPressed: _busy || selected == 0
+                      ? null
+                      : () => _run(() async {
+                            final (parts, saved) = await c.removeSilences(
+                              threshold: const [0.05, 0.08, 0.13][_silenceMode],
+                              minSilenceMs: (_minSilence * 1000).round(),
+                            );
+                            return parts == 0
+                                ? 'Silinecek uzun sessizlik bulunamadı'
+                                : '$parts sessiz bölüm silindi, ${formatDuration(saved)} kısaldı';
+                          }),
+                  child: const Text('Sessizlikleri sil'),
+                ),
+              ],
+            ),
+            _ToolCard(
+              icon: Icons.equalizer,
+              title: 'Sesi dengele',
+              text: 'Kliplerin ses yüksekliğini birbirine eşitler (çok kısık olanı yükseltir, bağıranı kısar). '
+                  'Seçili kliplere; seçim yoksa bütün kliplere uygulanır. Ölçüm tepe değerlerinden yaklaşıktır.',
+              children: [
+                FilledButton.tonal(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            final n = await c.normalizeAudio();
+                            return n == 0 ? 'Dengelenecek sesli klip yok' : '$n klibin sesi dengelendi';
+                          }),
+                  child: const Text('Dengele'),
+                ),
+              ],
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ Eğri hız
+
+class _SpeedLibrary extends StatelessWidget {
+  const _SpeedLibrary({required this.controller, required this.playback});
+
+  final WorkspaceController controller;
+  final PlaybackController playback;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final target = c.selectedClip;
+    final active = target?.speedCurve;
+    return Panel(
+      title: 'Hız şablonları',
+      icon: Icons.speed,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _hintBar(
+          target == null
+              ? 'Önce zaman çizelgesinde bir video klibi seç.'
+              : 'Eğri hız klibin süresini değiştirir; sonraki klipler kendiliğinden kayar. Sabit hız için Denetçi\'deki hız düğmeleri.',
+          color: target == null ? AppColors.warn : AppColors.textSecondary,
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.all(8),
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 150,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              childAspectRatio: 16 / 12,
+            ),
+            itemCount: kSpeedCurves.length + 1,
+            itemBuilder: (context, i) {
+              final preset = i == 0 ? null : kSpeedCurves[i - 1];
+              return _Tile(
+                label: preset?.name ?? 'Normal',
+                active: target != null && active == preset?.key,
+                onTap: target == null
+                    ? null
+                    : () {
+                        playback.pause();
+                        c.applySpeedCurve(preset?.key);
+                      },
+                child: CustomPaint(painter: _CurvePainter(preset?.points ?? const [(0, 1), (1, 1)])),
+              );
+            },
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+class _CurvePainter extends CustomPainter {
+  _CurvePainter(this.points);
+
+  final List<(double, double)> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF1B1E24));
+    double y(double s) => size.height * (1 - (s.clamp(0.1, 5.0) - 0.1) / 4.9) * 0.8 + size.height * 0.1;
+    final grid = Paint()
+      ..color = const Color(0x33FFFFFF)
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, y(1)), Offset(size.width, y(1)), grid);
+    final path = Path();
+    for (var k = 0; k <= 60; k++) {
+      final u = k / 60;
+      final p = Offset(u * size.width, y(curveSpeedAt(points, u)));
+      k == 0 ? path.moveTo(p.dx, p.dy) : path.lineTo(p.dx, p.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = AppColors.warn
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CurvePainter old) => old.points != points;
+}
+
+// ------------------------------------------------------------------ Kroma (yeşil ekran)
+
+class _ChromaPanel extends StatelessWidget {
+  const _ChromaPanel({required this.controller, required this.playback});
+
+  final WorkspaceController controller;
+  final PlaybackController playback;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final clip = c.selectedClip;
+    final ok = clip != null && clip.onVideoTrack;
+    return Panel(
+      title: 'Yeşil / mavi ekran',
+      icon: Icons.layers_clear_outlined,
+      child: ListView(padding: const EdgeInsets.only(bottom: 10), children: [
+        _hintBar(
+          !ok
+              ? 'Önce zaman çizelgesinde yeşil ya da mavi perde önünde çekilmiş bir video klibi seç.'
+              : 'İpucu: arka planı silinecek klibi V2 kanalına, yeni arka planı V1 kanalına koy.',
+          color: ok ? AppColors.textSecondary : AppColors.warn,
+        ),
+        _ToolCard(
+          icon: Icons.format_color_reset_outlined,
+          title: 'Arka planı sil',
+          text: 'Seçili renkteki perdeyi saydam yapar. Benzerlik hangi tonların silineceğini, yumuşaklık kenar geçişini ayarlar.',
+          children: [
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final m in const [(null, 'Kapalı'), ('green', 'Yeşil perde'), ('blue', 'Mavi perde')])
+                ChoiceChip(
+                  label: Text(m.$2, style: const TextStyle(fontSize: 11.5)),
+                  selected: ok && clip?.chroma == m.$1,
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: !ok ? null : (_) => c.setChroma((t) => t.chroma = m.$1, record: true, save: true),
+                ),
+            ]),
+            if (ok && clip?.chroma != null) ...[
+              Row(children: [
+                const SizedBox(
+                  width: 80,
+                  child: Text('Benzerlik', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: clip!.chromaSimilarity.clamp(-0.1, 0.5).toDouble(),
+                    min: -0.1,
+                    max: 0.5,
+                    onChangeStart: (_) => c.beginClipEdit(),
+                    onChanged: (v) => c.setChroma((t) => t.chromaSimilarity = v),
+                    onChangeEnd: (_) => c.endClipEdit(),
+                  ),
+                ),
+              ]),
+              Row(children: [
+                const SizedBox(
+                  width: 80,
+                  child: Text('Yumuşaklık', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+                ),
+                Expanded(
+                  child: Slider(
+                    value: (14 - clip!.chromaSoftness).clamp(1.0, 12.0).toDouble(),
+                    min: 1,
+                    max: 12,
+                    onChangeStart: (_) => c.beginClipEdit(),
+                    onChanged: (v) => c.setChroma((t) => t.chromaSoftness = 14 - v),
+                    onChangeEnd: (_) => c.endClipEdit(),
+                  ),
+                ),
+              ]),
+            ],
+          ],
+        ),
+      ]),
     );
   }
 }

@@ -264,9 +264,12 @@ class TimelineExporter(
         val audioProcessors = mutableListOf<AudioProcessor>()
         val fadeIn = (seg["fadeInMs"] as? Number)?.toDouble() ?: 0.0
         val fadeOut = (seg["fadeOutMs"] as? Number)?.toDouble() ?: 0.0
-        if (!muted && (kotlin.math.abs(volume - 1f) > 0.01f || fadeIn > 0 || fadeOut > 0)) {
+        if (!muted && (kotlin.math.abs(volume - 1f) > 0.01f || fadeIn > 0 || fadeOut > 0 || seg["duck"] != null)) {
+            @Suppress("UNCHECKED_CAST")
+            val duck = (seg["duck"] as? List<List<Number>>)?.map { Pair(it[0].toDouble(), it[1].toFloat()) }
             audioProcessors.add(
                 GainRamp(
+                    duck = duck,
                     volume = volume,
                     localStartMs = (seg["localStartMs"] as? Number)?.toDouble() ?: 0.0,
                     clipDurationMs = (seg["clipDurationMs"] as? Number)?.toDouble() ?: Double.MAX_VALUE,
@@ -279,8 +282,32 @@ class TimelineExporter(
             .setEffects(Effects(audioProcessors, videoEffects))
         if (removeVideo) builder.setRemoveVideo(true)
         if (muted && !removeVideo) builder.setRemoveAudio(true)
-        if (kotlin.math.abs(speed - 1f) > 0.001f) builder.setSpeed(ConstantSpeed(speed))
+        @Suppress("UNCHECKED_CAST")
+        val steps = (seg["speedSteps"] as? List<List<Number>>)?.map { Pair(it[0].toLong() * 1000L, it[1].toFloat()) }
+        if (!steps.isNullOrEmpty()) {
+            builder.setSpeed(StepSpeed(steps))
+        } else if (kotlin.math.abs(speed - 1f) > 0.001f) {
+            builder.setSpeed(ConstantSpeed(speed))
+        }
         return builder.build()
+    }
+
+    /** Basamaklı hız: (kaynak zamanı µs, hız) listesi; zaman klibin kesilmiş başlangıcından ölçülür. */
+    private class StepSpeed(private val steps: List<Pair<Long, Float>>) : SpeedProvider {
+        override fun getSpeed(timeUs: Long): Float {
+            var s = steps.first().second
+            for (step in steps) {
+                if (step.first <= timeUs) s = step.second else break
+            }
+            return s
+        }
+
+        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {
+            for (step in steps) {
+                if (step.first > timeUs) return step.first
+            }
+            return C.TIME_UNSET
+        }
     }
 
     private class ConstantSpeed(private val speed: Float) : SpeedProvider {

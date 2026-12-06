@@ -17,6 +17,7 @@ import kotlin.math.min
  */
 @OptIn(markerClass = [UnstableApi::class])
 class GainRamp(
+    private val duck: List<Pair<Double, Float>>?,
     private val volume: Float,
     private val localStartMs: Double,
     private val clipDurationMs: Double,
@@ -39,7 +40,23 @@ class GainRamp(
         var g = volume.toDouble()
         if (fadeInMs > 0) g *= min(1.0, max(0.0, t / fadeInMs))
         if (fadeOutMs > 0) g *= min(1.0, max(0.0, (clipDurationMs - t) / fadeOutMs))
+        if (!duck.isNullOrEmpty()) g *= duckAt(t)
         return g.toFloat()
+    }
+
+    /** Otomatik ses kısma zarfı (timeline_clip.dart duckGainAt ile aynı). */
+    private fun duckAt(t: Double): Double {
+        val d = duck!!
+        if (t <= d.first().first) return d.first().second.toDouble()
+        for (i in 0 until d.size - 1) {
+            val a = d[i]
+            val b = d[i + 1]
+            if (t <= b.first) {
+                val span = b.first - a.first
+                return if (span <= 0) b.second.toDouble() else a.second + (b.second - a.second) * (t - a.first) / span
+            }
+        }
+        return d.last().second.toDouble()
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {

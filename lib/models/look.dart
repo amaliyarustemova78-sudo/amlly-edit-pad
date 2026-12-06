@@ -196,9 +196,10 @@ Mat? colorMatrixFor(TimelineClip c) {
   add('contrast', c.contrast);
   add('saturation', c.saturation);
   add('temperature', c.temperature);
-  if (adj.values.every((v) => v.abs() < 0.001)) return null;
+  final key = _chromaMatrix(c);
+  if (adj.values.every((v) => v.abs() < 0.001)) return key;
 
-  var m = _identity();
+  var m = key ?? _identity();
   final gray = (adj['grayscale'] ?? 0).clamp(0.0, 1.0);
   final sat = (1 + (adj['saturation'] ?? 0)) * (1 - gray);
   m = _mul(_saturation(sat.clamp(0.0, 3.0).toDouble()), m);
@@ -207,4 +208,15 @@ Mat? colorMatrixFor(TimelineClip c) {
   if ((adj['contrast'] ?? 0) != 0) m = _mul(_contrast((1 + adj['contrast']!).clamp(0.0, 3.0).toDouble()), m);
   if ((adj['brightness'] ?? 0) != 0) m = _mul(_brightness(adj['brightness']!), m);
   return m;
+}
+
+
+/// Yeşil/mavi ekran: saydamlık = 1 + yumuşaklık × (eşik − (anahtar renk − diğer iki rengin ortalaması)).
+/// Renk ayarları bu matrisin üstüne uygulanır; saydamlık özgün renklere göre hesaplanır.
+Mat? _chromaMatrix(TimelineClip c) {
+  if (c.chroma == null) return null;
+  final s = c.chromaSoftness;
+  final offset = 255 * (1 + s * c.chromaSimilarity);
+  final alpha = c.chroma == 'blue' ? <double>[0.5 * s, 0.5 * s, -s, 0, offset] : <double>[0.5 * s, -s, 0.5 * s, 0, offset];
+  return [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, ...alpha];
 }
