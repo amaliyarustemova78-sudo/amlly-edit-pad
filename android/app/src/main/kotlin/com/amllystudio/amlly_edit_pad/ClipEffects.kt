@@ -56,8 +56,27 @@ object ClipEffects {
             val base = color ?: listOf(1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
             color = base.mapIndexed { i, v -> if (i < 15) v * opacity else v }
         }
+        @Suppress("UNCHECKED_CAST")
+        val keys = (seg["keys"] as? List<List<Number>>)?.map { k -> DoubleArray(5) { k[it].toDouble() } }
+            ?.takeIf { it.isNotEmpty() }
+        val localStart = (seg["localStartMs"] as? Number)?.toDouble() ?: 0.0
+        if (keys != null) {
+            val out = mutableListOf<Effect>()
+            out.add(AnimTransform(specOf(look), null, keys, localStart))
+            out.add(AnimColor(specOf(look), color, if (singleLayer) keys else null, localStart))
+            return out
+        }
         if (look == null && color == null && pip == null) return emptyList()
-        val spec = look?.let {
+        val spec = specOf(look)
+        val out = mutableListOf<Effect>()
+        val motion = spec != null && (isMotion(spec.inType.orEmpty()) || isMotion(spec.outType.orEmpty()))
+        if (motion || pip != null) out.add(AnimTransform(spec, pip, null, localStart))
+        if (spec != null || color != null) out.add(AnimColor(spec, color, null, localStart))
+        return out
+    }
+
+    private fun specOf(look: Map<String, Any?>?): Spec? =
+        look?.let {
             Spec(
                 localStartMs = (it["localStartMs"] as? Number)?.toDouble() ?: 0.0,
                 durationMs = (it["durationMs"] as? Number)?.toDouble() ?: 0.0,
@@ -67,11 +86,28 @@ object ClipEffects {
                 outMs = (it["outMs"] as? Number)?.toDouble() ?: 0.0,
             )
         }
-        val out = mutableListOf<Effect>()
-        val motion = spec != null && (isMotion(spec.inType.orEmpty()) || isMotion(spec.outType.orEmpty()))
-        if (motion || pip != null) out.add(AnimTransform(spec, pip))
-        if (spec != null || color != null) out.add(AnimColor(spec, color))
-        return out
+
+    /** Anahtar karelerden [ölçek, x, y, saydamlık] (doğrusal; look.dart/timeline_clip.dart ile aynı). */
+    fun keyAt(keys: List<DoubleArray>, localMs: Double): DoubleArray {
+        val first = keys.first()
+        val last = keys.last()
+        var a = first
+        var b = first
+        if (localMs >= last[0]) {
+            a = last
+            b = last
+        } else if (localMs > first[0]) {
+            for (i in 0 until keys.size - 1) {
+                if (localMs >= keys[i][0] && localMs <= keys[i + 1][0]) {
+                    a = keys[i]
+                    b = keys[i + 1]
+                    break
+                }
+            }
+        }
+        val span = b[0] - a[0]
+        val p = if (span <= 0) 0.0 else (localMs - a[0]) / span
+        return DoubleArray(4) { a[it + 1] + (b[it + 1] - a[it + 1]) * p }
     }
 
     private fun isMotion(type: String) = type.startsWith("zoom") || type.startsWith("slide")
@@ -112,17 +148,27 @@ object ClipEffects {
         }
     }
 
-    private class AnimTransform(private val spec: Spec?, private val pip: Pip?) : MatrixTransformation {
-        private val clock = spec?.let { LocalClock(it.localStartMs) }
+    private class AnimTransform(
+        private val spec: Spec?,
+        private val pip: Pip?,
+        private val keys: List<DoubleArray>?,
+        localStartMs: Double,
+    ) : MatrixTransformation {
+        private val clock = LocalClock(spec?.localStartMs ?: localStartMs)
         override fun getMatrix(presentationTimeUs: Long): Matrix {
             val m = Matrix()
-            if (spec != null && clock != null) {
-                val l = lookAt(clock.localMs(presentationTimeUs), spec)
+            val local = clock.localMs(presentationTimeUs)
+            if (spec != null) {
+                val l = lookAt(local, spec)
                 m.postScale(l[0].toFloat(), l[0].toFloat())
                 // Normalleştirilmiş koordinatlar: kare genişliği 2 birim, y yukarı doğru.
                 m.postTranslate((2 * l[1]).toFloat(), (-2 * l[2]).toFloat())
             }
-            if (pip != null) {
+            if (keys != null) {
+                val k = keyAt(keys, local)
+                m.postScale(k[0].toFloat(), k[0].toFloat())
+                m.postTranslate((2 * k[1]).toFloat(), (-2 * k[2]).toFloat())
+            } else if (pip != null) {
                 m.postScale(pip.scale.toFloat(), pip.scale.toFloat())
                 m.postTranslate((2 * pip.x).toFloat(), (-2 * pip.y).toFloat())
             }
@@ -130,14 +176,22 @@ object ClipEffects {
         }
     }
 
-    private class AnimColor(private val spec: Spec?, color: List<Float>?) : RgbMatrix {
-        private val clock = spec?.let { LocalClock(it.localStartMs) }
+    private class AnimColor(
+        private val spec: Spec?,
+        color: List<Float>?,
+        private val opacityKeys: List<DoubleArray>?,
+        localStartMs: Double,
+    ) : RgbMatrix {
+        private val clock = LocalClock(spec?.localStartMs ?: localStartMs)
         private val base: FloatArray = toGl(color)
 
         override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
-            if (spec == null || clock == null) return base
-            val l = lookAt(clock.localMs(presentationTimeUs), spec)
-            val black = l[3].toFloat()
+            if (spec == null && opacityKeys == null) return base
+            val local = clock.localMs(presentationTimeUs)
+            val l = if (spec != null) lookAt(local, spec) else doubleArrayOf(1.0, 0.0, 0.0, 0.0, 0.0)
+            // Tek katmanda anahtar kare saydamlığı: siyah zemine karışım.
+            val keyOpacity = opacityKeys?.let { keyAt(it, local)[3].toFloat().coerceIn(0f, 1f) } ?: 1f
+            val black = 1 - (1 - l[3].toFloat()) * keyOpacity
             val white = l[4].toFloat()
             if (black <= 0f && white <= 0f) return base
             // rgb' = (base · rgb) × (1 − siyah) × (1 − beyaz) + beyaz

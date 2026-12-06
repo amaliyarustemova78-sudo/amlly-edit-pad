@@ -220,11 +220,12 @@ class PreviewPanel extends StatelessWidget {
         : _VideoView(controller: video);
     var w = _withLook(clip, base);
     if (clip.hasTransform) {
+      final tr = clip.transformAt(ph - clip.startMs);
       final inner = w;
       w = LayoutBuilder(
         builder: (context, box) => Transform.translate(
-          offset: Offset(clip.tX * box.maxWidth, clip.tY * box.maxHeight),
-          child: Transform.scale(scale: clip.tScale, child: inner),
+          offset: Offset(tr.x * box.maxWidth, tr.y * box.maxHeight),
+          child: Transform.scale(scale: tr.scale, child: inner),
         ),
       );
     }

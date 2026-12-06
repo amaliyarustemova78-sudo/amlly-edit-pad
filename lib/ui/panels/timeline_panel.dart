@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -611,6 +612,16 @@ class _TimelinePanelState extends State<TimelinePanel> {
         fit: StackFit.expand,
         children: [
           body,
+          IgnorePointer(
+            child: CustomPaint(
+              painter: _ClipDecorPainter(
+                clip: clip,
+                wave: (asset != null && (asset.hasAudio || asset.kind == MediaKind.audio)) ? c.waveFor(asset.id) : null,
+                pps: pps,
+                audioLane: audio,
+              ),
+            ),
+          ),
           if (selected && clip.durationMs / 1000 * pps > 40) ...[handle(true), handle(false)],
         ],
       ),
@@ -717,4 +728,69 @@ class _TrackButton extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Klibin üstüne ses dalgası, yumuşak açılma/kapanma eğimleri ve anahtar kare işaretleri çizer.
+class _ClipDecorPainter extends CustomPainter {
+  _ClipDecorPainter({required this.clip, required this.wave, required this.pps, required this.audioLane});
+
+  final TimelineClip clip;
+  final Uint8List? wave;
+  final double pps;
+  final bool audioLane;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final data = wave;
+    if (data != null && data.isNotEmpty) {
+      final top = audioLane ? 4.0 : size.height * 0.62;
+      final bottom = size.height - 3;
+      final mid = (top + bottom) / 2;
+      final half = (bottom - top) / 2;
+      final paint = Paint()
+        ..color = audioLane ? const Color(0xAA9FD3AE) : const Color(0x669FC3E0)
+        ..strokeWidth = 1;
+      final step = 2.0;
+      for (var x = 0.0; x < size.width; x += step) {
+        final sourceMs = clip.sourceAt(clip.startMs + (x / pps * 1000).round());
+        final i = (sourceMs * WorkspaceController.wavePerSecond / 1000).floor();
+        if (i < 0 || i >= data.length) continue;
+        final gain = clip.muted ? 0.15 : (clip.volume.clamp(0.0, 2.0) * clip.fadeGainAt((x / pps * 1000).round()));
+        final h = (data[i] / 255 * half * gain).clamp(0.5, half).toDouble();
+        canvas.drawLine(Offset(x, mid - h), Offset(x, mid + h), paint);
+      }
+    }
+    final fadePaint = Paint()
+      ..color = const Color(0xCCFFFFFF)
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+    if (clip.fadeInMs > 0) {
+      final w = clip.fadeInMs / 1000 * pps;
+      canvas.drawLine(Offset(0, size.height), Offset(w, 2), fadePaint);
+    }
+    if (clip.fadeOutMs > 0) {
+      final w = clip.fadeOutMs / 1000 * pps;
+      canvas.drawLine(Offset(size.width - w, 2), Offset(size.width, size.height), fadePaint);
+    }
+    if (clip.keyframes.isNotEmpty) {
+      final diamond = Paint()..color = const Color(0xFFFFD84D);
+      for (final k in clip.keyframes) {
+        final x = k.t / 1000 * pps;
+        final y = size.height - 8;
+        canvas.drawPath(
+          Path()
+            ..moveTo(x, y - 5)
+            ..lineTo(x + 5, y)
+            ..lineTo(x, y + 5)
+            ..lineTo(x - 5, y)
+            ..close(),
+          diamond,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ClipDecorPainter old) => true;
 }

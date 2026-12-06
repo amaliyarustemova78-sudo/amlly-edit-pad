@@ -21,7 +21,7 @@ class MainActivity : FlutterActivity() {
     private val channelName = "amlly/media"
     private val pickRequestCode = 4101
     private var pendingPick: MethodChannel.Result? = null
-    private val worker: ExecutorService = Executors.newFixedThreadPool(2)
+    private val worker: ExecutorService = Executors.newFixedThreadPool(3)
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var inspector: MediaInspector
     private lateinit var exportChannel: MethodChannel
@@ -130,6 +130,15 @@ class MainActivity : FlutterActivity() {
                 val maxSize = call.argument<Number>("maxSize")?.toInt() ?: 480
                 val atMs = call.argument<Number>("atMs")?.toLong() ?: 0L
                 background(result) { inspector.thumbnail(Uri.parse(uri), atMs, maxSize) }
+            }
+            "waveform" -> {
+                val uri = call.argument<String>("uri")
+                if (uri == null) {
+                    result.error("ARG", "uri eksik", null)
+                    return
+                }
+                val perSecond = call.argument<Number>("perSecond")?.toInt() ?: 50
+                background(result) { inspector.waveform(Uri.parse(uri), perSecond) }
             }
             "isAccessible" -> {
                 val uri = call.argument<String>("uri")

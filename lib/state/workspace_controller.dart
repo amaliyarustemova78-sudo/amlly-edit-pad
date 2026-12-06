@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
@@ -44,14 +45,69 @@ class WorkspaceController extends ChangeNotifier {
   /// Oynatma kafası ayrı bildirilir; böylece oynatırken bütün ekran yeniden çizilmez.
   final ValueNotifier<int> playhead;
 
-  static Future<WorkspaceController> open() async {
-    final root = await NativeMedia.appDirectory();
-    final store = ProjectStore(root);
+  static Future<WorkspaceController> open(ProjectStore store, String projectId) async {
     await store.ensureDirs();
-    final doc = await store.load() ?? ProjectDoc.empty();
+    final doc = await store.load(projectId);
+    if (doc == null) throw StateError('Proje dosyası okunamadı');
     final controller = WorkspaceController._(store, doc);
     unawaited(controller._verifyMedia());
     return controller;
+  }
+
+  void renameProject(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed == _doc.name) return;
+    _doc.name = trimmed;
+    _changed();
+  }
+
+  // ---------------- Ses dalgası ----------------
+
+  final Map<String, Uint8List?> _waves = <String, Uint8List?>{};
+  final List<String> _waveQueue = <String>[];
+  bool _waveBusy = false;
+
+  /// Saniyede 50 tepe değeri (0–255). Henüz hazır değilse null döner ve arka planda hazırlanır.
+  static const int wavePerSecond = 50;
+
+  Uint8List? waveFor(String assetId) {
+    if (_waves.containsKey(assetId)) return _waves[assetId];
+    if (!_waveQueue.contains(assetId)) {
+      _waveQueue.add(assetId);
+      unawaited(_pumpWaves());
+    }
+    return null;
+  }
+
+  Future<void> _pumpWaves() async {
+    if (_waveBusy) return;
+    _waveBusy = true;
+    // Çizim sırasında çağrılabilir; bildirim bir sonraki tura bırakılır.
+    await Future<void>.delayed(Duration.zero);
+    try {
+      while (_waveQueue.isNotEmpty && !_disposed) {
+        final id = _waveQueue.removeAt(0);
+        final asset = _find(id);
+        Uint8List? data;
+        if (asset != null && (asset.hasAudio || asset.kind == MediaKind.audio) && !asset.offline) {
+          final file = File(_store.wavePathFor(id));
+          try {
+            if (await file.exists()) {
+              data = await file.readAsBytes();
+            } else {
+              data = await NativeMedia.waveform(asset.uri, perSecond: wavePerSecond);
+              if (data != null && data.isNotEmpty) await file.writeAsBytes(data, flush: true);
+            }
+          } catch (_) {
+            data = null;
+          }
+        }
+        _waves[id] = data;
+        _notify();
+      }
+    } finally {
+      _waveBusy = false;
+    }
   }
 
   final ProjectStore _store;
@@ -307,6 +363,7 @@ class WorkspaceController extends ChangeNotifier {
     _record();
     final cut = target.sourceAt(ms);
     final second = target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null;
+    _shiftKeyframes(second, ms - target.startMs);
     target
       ..outMs = cut
       ..outAnim = null;
@@ -419,7 +476,113 @@ class WorkspaceController extends ChangeNotifier {
     return targets.length;
   }
 
+  /// Bölmede ikinci yarının anahtar karelerini yeni başlangıca göre kaydırır.
+  TimelineClip _shiftKeyframes(TimelineClip c, int byMs) {
+    if (c.keyframes.isEmpty) return c;
+    final value = c.transformAt(byMs);
+    for (final k in c.keyframes) {
+      k.t -= byMs;
+    }
+    c.keyframes.removeWhere((k) => k.t < 0);
+    if (c.keyframes.isEmpty || c.keyframes.first.t > 0) {
+      c.keyframes.insert(0, Keyframe(t: 0, scale: value.scale, x: value.x, y: value.y, opacity: value.opacity));
+    }
+    return c;
+  }
+
   // ---------------- Dönüştür (resim içinde resim) ----------------
+
+  /// Oynatma kafasının seçili klip içindeki yeri (klip dışındaysa null).
+  int? get playheadInSelectedClip {
+    final c = selectedClip;
+    if (c == null) return null;
+    final local = playhead.value - c.startMs;
+    return (local >= 0 && local <= c.durationMs) ? local : null;
+  }
+
+  /// Oynatma kafasında anahtar kare varsa kaldırır, yoksa o anki değerle ekler.
+  bool toggleKeyframe() {
+    final c = selectedClip;
+    final local = playheadInSelectedClip;
+    if (c == null || local == null || !c.onVideoTrack) return false;
+    _record();
+    final i = c.keyframes.indexWhere((k) => (k.t - local).abs() <= 40);
+    if (i >= 0) {
+      final removed = c.keyframes.removeAt(i);
+      if (c.keyframes.isEmpty) {
+        c
+          ..tScale = removed.scale
+          ..tX = removed.x
+          ..tY = removed.y
+          ..opacity = removed.opacity;
+      }
+    } else {
+      final v = c.transformAt(local);
+      c.keyframes
+        ..add(Keyframe(t: local, scale: v.scale, x: v.x, y: v.y, opacity: v.opacity))
+        ..sort((a, b) => a.t.compareTo(b.t));
+    }
+    _changed();
+    return true;
+  }
+
+  /// Dönüştürme değerini değiştirir. Anahtar kare varsa oynatma kafasındaki kareyi (yoksa yeni kare) düzenler.
+  void editTransform({double? scale, double? x, double? y, double? opacity}) {
+    final c = selectedClip;
+    if (c == null || !c.onVideoTrack) return;
+    if (c.keyframes.isEmpty) {
+      if (scale != null) c.tScale = scale;
+      if (x != null) c.tX = x;
+      if (y != null) c.tY = y;
+      if (opacity != null) c.opacity = opacity;
+    } else {
+      final local = playheadInSelectedClip;
+      if (local == null) return;
+      var k = c.keyframes.where((k) => (k.t - local).abs() <= 40).firstOrNull;
+      if (k == null) {
+        final v = c.transformAt(local);
+        k = Keyframe(t: local, scale: v.scale, x: v.x, y: v.y, opacity: v.opacity);
+        c.keyframes
+          ..add(k)
+          ..sort((a, b) => a.t.compareTo(b.t));
+      }
+      if (scale != null) k.scale = scale;
+      if (x != null) k.x = x;
+      if (y != null) k.y = y;
+      if (opacity != null) k.opacity = opacity;
+    }
+    _notify();
+  }
+
+  void clearKeyframes() {
+    final c = selectedClip;
+    if (c == null || c.keyframes.isEmpty) return;
+    _record();
+    final local = playheadInSelectedClip ?? 0;
+    final v = c.transformAt(local);
+    c.keyframes.clear();
+    c
+      ..tScale = v.scale
+      ..tX = v.x
+      ..tY = v.y
+      ..opacity = v.opacity;
+    _changed();
+  }
+
+  /// Seçili klipteki bir önceki / sonraki anahtar kare (çizelge ms).
+  int? neighbourKeyframe({required bool forward}) {
+    final c = selectedClip;
+    if (c == null || c.keyframes.isEmpty) return null;
+    return _neighbour([for (final k in c.keyframes) c.startMs + k.t], forward);
+  }
+
+  void setFades({int? fadeIn, int? fadeOut}) {
+    for (final c in _editTargets) {
+      if (fadeIn != null) c.fadeInMs = fadeIn.clamp(0, c.durationMs).toInt();
+      if (fadeOut != null) c.fadeOutMs = fadeOut.clamp(0, c.durationMs).toInt();
+    }
+    _notify();
+  }
 
   void setTransform(void Function(TimelineClip c) change, {bool record = false, bool save = false}) {
     final targets = _editTargets.where((c) => c.onVideoTrack).toList();
@@ -591,7 +754,7 @@ class WorkspaceController extends ChangeNotifier {
     final cut = target.sourceAt(ms);
     _doc.clips.insert(
       _doc.clips.indexOf(target) + 1,
-      target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null,
+      _shiftKeyframes(target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null, ms - target.startMs),
     );
     target
       ..outMs = cut

@@ -87,6 +87,10 @@ List<Map<String, Object?>> segmentsFor(
         'speed': c.speed,
         'volume': c.volume,
         'muted': c.muted || c.volume <= 0 || !item.withAudio,
+        'fadeInMs': c.fadeInMs,
+        'fadeOutMs': c.fadeOutMs,
+        'localStartMs': start - c.startMs,
+        'clipDurationMs': c.durationMs,
       };
     }
     if (layer.video && m['type'] != 'gap') {
@@ -102,8 +106,13 @@ List<Map<String, Object?>> segmentsFor(
       }
       final color = colorMatrixFor(c);
       if (color != null) m['color'] = color;
-      if (c.hasTransform) m['pip'] = {'scale': c.tScale, 'x': c.tX, 'y': c.tY};
-      if (c.opacity < 1) m['opacity'] = c.opacity;
+      m['localStartMs'] = start - c.startMs;
+      if (c.keyframes.isNotEmpty) {
+        m['keys'] = [for (final k in c.keyframes) k.toList()];
+      } else {
+        if (c.hasTransform) m['pip'] = {'scale': c.tScale, 'x': c.tX, 'y': c.tY};
+        if (c.opacity < 1) m['opacity'] = c.opacity;
+      }
     }
     out.add(m);
     cursor = end;
@@ -113,16 +122,31 @@ List<Map<String, Object?>> segmentsFor(
 }
 
 /// Katmanın saydamlık çizelgesi (birleştiriciye): parça dışında saydamlık 0.
-List<Map<String, Object?>> scheduleFor(PlanLayer layer, {required int fromMs, required int toMs}) => [
-      for (final i in layer.items)
-        if (i.endMs > fromMs && i.startMs < toMs)
-          {
-            'start': (i.startMs < fromMs ? fromMs : i.startMs) - fromMs,
-            'end': (i.endMs > toMs ? toMs : i.endMs) - fromMs,
-            'a0': i.alphaAt(i.startMs < fromMs ? fromMs : i.startMs),
-            'a1': i.alphaAt(i.endMs > toMs ? toMs : i.endMs),
-          },
-    ];
+/// Anahtar kareler doğrusal olduğu için her parça anahtar kare anlarından bölünür; böylece çizelge kesin olur.
+List<Map<String, Object?>> scheduleFor(PlanLayer layer, {required int fromMs, required int toMs}) {
+  final out = <Map<String, Object?>>[];
+  for (final i in layer.items) {
+    if (i.endMs <= fromMs || i.startMs >= toMs) continue;
+    final s = i.startMs < fromMs ? fromMs : i.startMs;
+    final e = i.endMs > toMs ? toMs : i.endMs;
+    final points = <int>{
+      s,
+      for (final k in i.clip.keyframes)
+        if (i.clip.startMs + k.t > s && i.clip.startMs + k.t < e) i.clip.startMs + k.t,
+      e,
+    }.toList()
+      ..sort();
+    for (var p = 0; p < points.length - 1; p++) {
+      out.add({
+        'start': points[p] - fromMs,
+        'end': points[p + 1] - fromMs,
+        'a0': i.alphaAt(points[p]),
+        'a1': i.alphaAt(points[p + 1]),
+      });
+    }
+  }
+  return out;
+}
 
 /// Tek kanalın parçaları (testler ve basit kullanım için).
 List<Map<String, Object?>> buildSegments({

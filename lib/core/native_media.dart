@@ -107,6 +107,10 @@ class NativeMedia {
     );
   }
 
+  static Future<Uint8List?> waveform(String uri, {int perSecond = 50}) {
+    return _channel.invokeMethod<Uint8List>('waveform', {'uri': uri, 'perSecond': perSecond});
+  }
+
   static Future<bool> isAccessible(String uri) async {
     final ok = await _channel.invokeMethod<bool>('isAccessible', {'uri': uri});
     return ok ?? false;

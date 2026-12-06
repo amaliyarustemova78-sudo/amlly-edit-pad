@@ -451,26 +451,31 @@ class _WorkspacePageState extends State<WorkspacePage> {
     if (id != null) _remove(id);
   }
 
-  Future<void> _confirmExit() async {
+  /// Projeyi kaydedip proje listesine döner.
+  Future<void> _close() async {
     _playback.pause();
-    final leave = await showDialog<bool>(
+    await c.flushNow();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _renameProject() async {
+    final ctrl = TextEditingController(text: c.project.name);
+    final name = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: AppColors.raised,
-        title: const Text('Uygulamadan çıkılsın mı?', style: TextStyle(fontSize: 16)),
-        content: const Text('Projen otomatik kaydedildi; açtığında kaldığın yerden devam edersin.',
-            style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
+        title: const Text('Projeyi adlandır', style: TextStyle(fontSize: 16)),
+        content: TextField(controller: ctrl, autofocus: true, onSubmitted: (v) => Navigator.pop(dialogContext, v)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Vazgeç')),
-          FilledButton.tonal(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Çık')),
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Vazgeç')),
+          FilledButton.tonal(onPressed: () => Navigator.pop(dialogContext, ctrl.text), child: const Text('Kaydet')),
         ],
       ),
     );
-    if (leave == true) {
-      await c.flushNow();
-      await SystemNavigator.pop();
-    }
+    ctrl.dispose();
+    if (name != null) c.renameProject(name);
   }
+
 
   void _toast(String text) {
     final messenger = ScaffoldMessenger.of(context);
@@ -522,7 +527,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) unawaited(_confirmExit());
+        if (!didPop) unawaited(_close());
       },
       child: Scaffold(
           body: SafeArea(
@@ -536,7 +541,8 @@ class _WorkspacePageState extends State<WorkspacePage> {
                     onImport: _import,
                     onUndo: _undo,
                     onRedo: _redo,
-                    onExit: _confirmExit,
+                    onExit: _close,
+                    onRename: _renameProject,
                     onShortcuts: _showShortcuts,
                     onExport: _export,
                   ),
@@ -621,6 +627,7 @@ class _TopBar extends StatelessWidget {
     required this.onUndo,
     required this.onRedo,
     required this.onExit,
+    required this.onRename,
     required this.onShortcuts,
     required this.onExport,
   });
@@ -634,6 +641,7 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onUndo;
   final VoidCallback onRedo;
   final VoidCallback onExit;
+  final VoidCallback onRename;
 
   @override
   Widget build(BuildContext context) {
@@ -646,7 +654,7 @@ class _TopBar extends StatelessWidget {
           children: [
             ToolButton(
               icon: Icons.arrow_back,
-              tip: const TipData('Çık', 'Uygulamadan çıkar. Proje otomatik kaydedilir.'),
+              tip: const TipData('Projelere dön', 'Projeyi kaydeder ve proje listesine döner.'),
               onPressed: onExit,
             ),
             const SizedBox(width: 6),
@@ -674,10 +682,13 @@ class _TopBar extends StatelessWidget {
             const Icon(Icons.folder_outlined, size: 15, color: AppColors.textSecondary),
             const SizedBox(width: 6),
             Flexible(
-              child: Text(c.project.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, color: AppColors.textPrimary)),
+              child: InkWell(
+                onTap: onRename,
+                child: Text(c.project.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13, color: AppColors.textPrimary)),
+              ),
             ),
             const SizedBox(width: 12),
             _SaveIndicator(state: c.saveState),

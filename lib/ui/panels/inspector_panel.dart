@@ -277,6 +277,30 @@ class _ClipControls extends StatelessWidget {
               child: Text('Önizleme en fazla %100 çalar; yükseltme dışa aktarmada uygulanır.',
                   style: TextStyle(fontSize: 10.5, color: AppColors.textDisabled)),
             ),
+          for (final f in [('Yumuşak açılış', clip.fadeInMs, true), ('Yumuşak kapanış', clip.fadeOutMs, false)])
+            Row(children: [
+              SizedBox(
+                width: 96,
+                child: Text(f.$1, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+              ),
+              Expanded(
+                child: Slider(
+                  value: (f.$2 / 1000).clamp(0.0, 5.0).toDouble(),
+                  max: 5,
+                  divisions: 50,
+                  onChangeStart: (_) => controller.beginClipEdit(),
+                  onChanged: (v) => f.$3
+                      ? controller.setFades(fadeIn: (v * 1000).round())
+                      : controller.setFades(fadeOut: (v * 1000).round()),
+                  onChangeEnd: (_) => controller.endClipEdit(),
+                ),
+              ),
+              SizedBox(
+                width: 40,
+                child: Text('${(f.$2 / 1000).toStringAsFixed(1).replaceAll('.', ',')} sn',
+                    textAlign: TextAlign.right, style: const TextStyle(fontSize: 11.5)),
+              ),
+            ]),
           const SizedBox(height: 6),
           const Text('Hız', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
           const SizedBox(height: 6),
@@ -562,8 +586,14 @@ class _TransformControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = controller;
     final clip = c.selectedClip!;
-    Widget slider(String label, double value, double min, double max, void Function(TimelineClip t, double v) set,
-        {String Function(double v)? fmt}) {
+    final local = c.playheadInSelectedClip;
+    final v = clip.transformAt(local ?? 0);
+    final hasKeys = clip.keyframes.isNotEmpty;
+    final onKey = local != null && clip.keyframes.any((k) => (k.t - local).abs() <= 40);
+    final editable = !hasKeys || local != null;
+
+    Widget slider(String label, double value, double min, double max,
+        void Function(double v) set, {String Function(double v)? fmt}) {
       return Row(children: [
         SizedBox(width: 70, child: Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary))),
         Expanded(
@@ -571,9 +601,9 @@ class _TransformControls extends StatelessWidget {
             value: value.clamp(min, max).toDouble(),
             min: min,
             max: max,
-            onChangeStart: (_) => c.beginClipEdit(),
-            onChanged: (v) => c.setTransform((t) => set(t, v)),
-            onChangeEnd: (_) => c.endClipEdit(),
+            onChangeStart: editable ? (_) => c.beginClipEdit() : null,
+            onChanged: editable ? set : null,
+            onChangeEnd: editable ? (_) => c.endClipEdit() : null,
           ),
         ),
         SizedBox(
@@ -587,7 +617,7 @@ class _TransformControls extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        const Text('DÖNÜŞTÜR',
+        const Text('DÖNÜŞTÜR VE ANİMASYON',
             style: TextStyle(fontSize: 10.5, letterSpacing: 0.8, color: AppColors.textDisabled, fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
         Text(
@@ -596,23 +626,71 @@ class _TransformControls extends StatelessWidget {
               : '${TimelineClip.label(clip.track)} kanalı: alttaki görüntünün üstünde görünür.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
+        const SizedBox(height: 8),
+        Row(children: [
+          IconButton(
+            tooltip: 'Önceki anahtar kare',
+            visualDensity: VisualDensity.compact,
+            onPressed: hasKeys
+                ? () {
+                    final ms = c.neighbourKeyframe(forward: false);
+                    if (ms != null) c.setPlayhead(ms);
+                  }
+                : null,
+            icon: const Icon(Icons.chevron_left, size: 20),
+          ),
+          Expanded(
+            child: FilledButton.tonalIcon(
+              onPressed: local == null ? null : c.toggleKeyframe,
+              icon: Icon(onKey ? Icons.remove_circle_outline : Icons.diamond_outlined, size: 16),
+              label: Text(onKey ? 'Anahtar kareyi kaldır' : 'Anahtar kare ekle', style: const TextStyle(fontSize: 12)),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Sonraki anahtar kare',
+            visualDensity: VisualDensity.compact,
+            onPressed: hasKeys
+                ? () {
+                    final ms = c.neighbourKeyframe(forward: true);
+                    if (ms != null) c.setPlayhead(ms);
+                  }
+                : null,
+            icon: const Icon(Icons.chevron_right, size: 20),
+          ),
+        ]),
+        Text(
+          local == null
+              ? 'Anahtar kare için oynatma kafasını bu klibin üstüne getir.'
+              : hasKeys
+                  ? '${clip.keyframes.length} anahtar kare. Kaydırıcıları değiştirince oynatma kafasına anahtar kare eklenir; '
+                      'aradaki anlar yumuşakça dolar.'
+                  : 'Animasyon için: başta bir anahtar kare ekle, oynatma kafasını ilerlet, değerleri değiştir.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        if (hasKeys)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(onPressed: c.clearKeyframes, child: const Text('Animasyonu kaldır', style: TextStyle(fontSize: 12))),
+          ),
         const SizedBox(height: 6),
         Wrap(spacing: 5, runSpacing: 5, children: [
           for (final p in _presets)
             ActionChip(
               label: Text(p.$1, style: const TextStyle(fontSize: 11.5)),
               visualDensity: VisualDensity.compact,
-              onPressed: () => c.setTransform((t) {
-                t.tScale = p.$2;
-                t.tX = p.$3;
-                t.tY = p.$4;
-              }, record: true, save: true),
+              onPressed: !editable
+                  ? null
+                  : () {
+                      c.beginClipEdit();
+                      c.editTransform(scale: p.$2, x: p.$3, y: p.$4);
+                      c.endClipEdit();
+                    },
             ),
         ]),
-        slider('Ölçek', clip.tScale, 0.1, 2, (t, v) => t.tScale = v, fmt: (v) => '%${(v * 100).round()}'),
-        slider('Yatay', clip.tX, -1, 1, (t, v) => t.tX = v),
-        slider('Dikey', clip.tY, -1, 1, (t, v) => t.tY = v),
-        slider('Saydamlık', clip.opacity, 0, 1, (t, v) => t.opacity = v, fmt: (v) => '%${(v * 100).round()}'),
+        slider('Ölçek', v.scale, 0.1, 2, (x) => c.editTransform(scale: x), fmt: (x) => '%${(x * 100).round()}'),
+        slider('Yatay', v.x, -1, 1, (x) => c.editTransform(x: x)),
+        slider('Dikey', v.y, -1, 1, (x) => c.editTransform(y: x)),
+        slider('Saydamlık', v.opacity, 0, 1, (x) => c.editTransform(opacity: x), fmt: (x) => '%${(x * 100).round()}'),
       ]),
     );
   }

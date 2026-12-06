@@ -1,13 +1,18 @@
-## AmllyEdit Pad v0.8.0: Çapraz geçiş ve çoklu kanal
+## AmllyEdit Pad v0.9.0: Projeler, anahtar kare, ses dalgası
 
-**Çapraz geçiş (gerçek karışım):** Geçiş galerisinin ilk sırasında. İki görüntü birbirine karışır. Bunun için kliplerden birinin dosyada kesim noktasının ötesinde fazladan görüntüsü olmalı; yoksa uygulama o kesimde siyaha kararma kullanır ve sana nedenini söyler.
+**Projeler (ana ekran):** Uygulama artık proje listesiyle açılıyor.
+- **Yeni proje:** Ad ve görüntü oranı (16:9 yatay, 9:16 dikey, 1:1, 4:5) seçilir.
+- **Proje kartı:** Kapak görüntüsü, süre ve klip sayısı görünür. Uzun basınca ya da ⋮ ile yeniden adlandır, çoğalt veya sil.
+- Eski projen otomatik olarak listeye taşındı.
+- Çalışma alanındaki geri tuşu projeyi kaydedip listeye döner. Çıkış onayı ana ekranda. Proje adına dokunarak yeniden adlandırabilirsin.
 
-**Çoklu kanal:** En fazla 3 görüntü (V1–V3) ve 3 ses (A1–A3) kanalı.
-- Kanal başlıklarının altındaki **+V / +A** ile kanal ekle.
-- Üstteki görüntü kanalı alttakinin önünde görünür (logo, resim içinde resim, yazılı görsel vb.).
-- Bir klibi kanallar arasında taşımak için klibi **yukarı ya da aşağı sürükle**. Klip menüsünde (uzun bas) "V2 kanalına taşı" seçeneği de var.
-- Havuzdan bir dosyayı doğrudan istediğin kanala sürükleyip bırakabilirsin.
+**Anahtar kare animasyonu (Denetçi → Dönüştür ve animasyon):** Ölçek, konum ve saydamlık zamanla değişebilir.
+- Başta **◆ Anahtar kare ekle** düğmesine dokun, oynatma kafasını ilerlet, değerleri değiştir; aradaki anlar yumuşakça dolar.
+- Anahtar kareler arasında ‹ › oklarıyla gezinebilirsin. Zaman çizelgesinde sarı elmaslarla görünürler.
+- Yavaş yakınlaşma (Ken Burns), kayan logo, beliren fotoğraf gibi efektler için kullanılır. Dışa aktarmada da aynı şekilde çalışır.
 
-**Dönüştür (Denetçi):** Seçili video klibi için ölçek, yatay ve dikey konum, saydamlık. Hazır konumlar: Tam ekran, Sağ üst, Sol üst, Sağ alt, Sol alt, Yarım boy.
+**Ses dalgası:** Ses ve videoların ses dalgası zaman çizelgesinde çiziliyor. Ses seviyesi ve yumuşak geçişler çizime yansır.
 
-**Dışa aktarma:** Katmanlar videoda önizlemedeki sırayla ve saydamlıkla birleştirilir. Yazılar en üste basılır. Bütün kanalların sesi karıştırılır.
+**Yumuşak açılış / kapanış:** Klip başına 0–5 saniye. Önizlemede ve dışa aktarmada uygulanır, zaman çizelgesinde eğik çizgiyle görünür.
+
+**Ses seviyesi:** Dışa aktarmada her kanal sayısıyla çalışan yeni ses işleyici kullanılıyor.

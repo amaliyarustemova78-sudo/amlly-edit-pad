@@ -31,7 +31,7 @@ class PlanItem {
   double alphaAt(int ms) {
     final span = endMs - startMs;
     final p = span <= 0 ? 1.0 : ((ms - startMs) / span).clamp(0.0, 1.0);
-    return (alphaFrom + (alphaTo - alphaFrom) * p) * clip.opacity;
+    return (alphaFrom + (alphaTo - alphaFrom) * p) * clip.opacityAt(ms - clip.startMs);
   }
 }
 

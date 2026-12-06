@@ -19,6 +19,7 @@ class _Slot {
 class PlaybackController extends ChangeNotifier {
   PlaybackController(this.w) {
     w.addListener(_onWorkspace);
+    w.playhead.addListener(_onPlayhead);
     _lastFocus = w.focus;
     _onWorkspace();
   }
@@ -110,6 +111,11 @@ class PlaybackController extends ChangeNotifier {
       _lastFocus = focus;
       _lastSelected = selected;
     }
+  }
+
+  /// Durgunken oynatma kafası nereden değişirse değişsin (anahtar kare atlama, işaretçi vb.) görüntüyü eşitler.
+  void _onPlayhead() {
+    if (!_playing && _mode == PreviewMode.program) unawaited(_syncProgram());
   }
 
   void setMode(PreviewMode mode) {
@@ -397,8 +403,9 @@ class PlaybackController extends ChangeNotifier {
     }
     final target = item.sourceAt(w.playhead.value);
     final speed = (_rate > 0 ? _rate : 1) * clip.speed;
-    final volume = (!item.withAudio || clip.muted) ? 0.0 : clip.volume.clamp(0.0, 1.0).toDouble();
-    if (ctrl.value.volume != volume) await ctrl.setVolume(volume);
+    final fade = clip.fadeGainAt(w.playhead.value - clip.startMs);
+    final volume = (!item.withAudio || clip.muted) ? 0.0 : (clip.volume * fade).clamp(0.0, 1.0).toDouble();
+    if ((ctrl.value.volume - volume).abs() > 0.01) await ctrl.setVolume(volume);
     final slotKey = '${clip.id}@${item.startMs}';
     if (slot.clipId != slotKey || !identical(slot.ctrl, ctrl)) {
       final old = slot.ctrl;
@@ -498,6 +505,7 @@ class PlaybackController extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     w.removeListener(_onWorkspace);
+    w.playhead.removeListener(_onPlayhead);
     _sourceCtrl?.removeListener(_onSourceTick);
     for (final c in _cache.values) {
       unawaited(c.dispose());

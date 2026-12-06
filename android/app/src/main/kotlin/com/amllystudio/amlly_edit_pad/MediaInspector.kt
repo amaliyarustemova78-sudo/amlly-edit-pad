@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -122,6 +123,101 @@ class MediaInspector(private val context: Context) {
         bitmap.compress(Bitmap.CompressFormat.JPEG, 82, stream)
         bitmap.recycle()
         return stream.toByteArray()
+    }
+
+    /**
+     * Ses dalgası: ses izini çözer ve her [perSecond]'lik dilim için en yüksek genliği 0–255 arası verir.
+     * Ses izi yoksa null.
+     */
+    fun waveform(uri: Uri, perSecond: Int): ByteArray? {
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(context, uri, null)
+            var track = -1
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    track = i
+                    break
+                }
+            }
+            if (track < 0) return null
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+            val mime = format.getString(MediaFormat.KEY_MIME)!!
+            val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+
+            val peaks = java.io.ByteArrayOutputStream(((durationUs / 1_000_000L + 1) * perSecond).toInt().coerceAtLeast(16))
+            var sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
+            var channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
+            var framesPerBucket = maxOf(1, sampleRate / perSecond)
+            var bucketFrames = 0
+            var bucketPeak = 0
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            while (!outputDone) {
+                if (!inputDone) {
+                    val inIndex = decoder.dequeueInputBuffer(10_000)
+                    if (inIndex >= 0) {
+                        val buf = decoder.getInputBuffer(inIndex)!!
+                        val size = extractor.readSampleData(buf, 0)
+                        if (size < 0) {
+                            decoder.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            decoder.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val outIndex = decoder.dequeueOutputBuffer(info, 10_000)
+                if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val of = decoder.outputFormat
+                    if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channels = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    framesPerBucket = maxOf(1, sampleRate / perSecond)
+                } else if (outIndex >= 0) {
+                    val out = decoder.getOutputBuffer(outIndex)
+                    if (out != null && info.size > 0) {
+                        out.position(info.offset)
+                        out.limit(info.offset + info.size)
+                        val shorts = out.order(java.nio.ByteOrder.nativeOrder()).asShortBuffer()
+                        val frames = shorts.remaining() / maxOf(1, channels)
+                        for (f in 0 until frames) {
+                            for (c in 0 until channels) {
+                                val v = kotlin.math.abs(shorts.get().toInt())
+                                if (v > bucketPeak) bucketPeak = v
+                            }
+                            bucketFrames++
+                            if (bucketFrames >= framesPerBucket) {
+                                peaks.write(minOf(255, bucketPeak * 255 / 32768 * 3 / 2))
+                                bucketFrames = 0
+                                bucketPeak = 0
+                            }
+                        }
+                    }
+                    decoder.releaseOutputBuffer(outIndex, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                }
+            }
+            if (bucketFrames > 0) peaks.write(minOf(255, bucketPeak * 255 / 32768 * 3 / 2))
+            return peaks.toByteArray()
+        } catch (e: Exception) {
+            return null
+        } finally {
+            try {
+                codec?.stop()
+                codec?.release()
+            } catch (e: Exception) {
+            }
+            extractor.release()
+        }
     }
 
     fun isAccessible(uri: Uri): Boolean {

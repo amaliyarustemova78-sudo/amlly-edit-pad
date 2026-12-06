@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
-import '../state/workspace_controller.dart';
-import '../ui/workspace_page.dart';
+import '../core/native_media.dart';
+import '../services/project_store.dart';
+import '../ui/projects_page.dart';
 import 'theme.dart';
 import 'version.dart';
 
@@ -49,25 +50,32 @@ class _Bootstrap extends StatefulWidget {
 }
 
 class _BootstrapState extends State<_Bootstrap> {
-  late Future<WorkspaceController> _future = WorkspaceController.open();
+  late Future<ProjectStore> _future = _openStore();
+
+  static Future<ProjectStore> _openStore() async {
+    final store = ProjectStore(await NativeMedia.appDirectory());
+    await store.ensureDirs();
+    await store.migrateLegacy();
+    return store;
+  }
 
   void _retry() {
     setState(() {
-      _future = WorkspaceController.open();
+      _future = _openStore();
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<WorkspaceController>(
+    return FutureBuilder<ProjectStore>(
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return _StartupError(message: snapshot.error.toString(), onRetry: _retry);
         }
-        final controller = snapshot.data;
-        if (controller == null) return const _Splash();
-        return WorkspacePage(controller: controller);
+        final store = snapshot.data;
+        if (store == null) return const _Splash();
+        return ProjectsPage(store: store);
       },
     );
   }

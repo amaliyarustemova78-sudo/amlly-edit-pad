@@ -20,8 +20,6 @@ import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.util.Size
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.ChannelMixingAudioProcessor
-import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
@@ -264,11 +262,18 @@ class TimelineExporter(
         val volume = (seg["volume"] as? Number)?.toFloat() ?: 1f
         val muted = seg["muted"] == true
         val audioProcessors = mutableListOf<AudioProcessor>()
-        if (!muted && kotlin.math.abs(volume - 1f) > 0.01f) {
-            val mixer = ChannelMixingAudioProcessor()
-            mixer.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(1, 1).scaleBy(volume))
-            mixer.putChannelMixingMatrix(ChannelMixingMatrix.createForConstantGain(2, 2).scaleBy(volume))
-            audioProcessors.add(mixer)
+        val fadeIn = (seg["fadeInMs"] as? Number)?.toDouble() ?: 0.0
+        val fadeOut = (seg["fadeOutMs"] as? Number)?.toDouble() ?: 0.0
+        if (!muted && (kotlin.math.abs(volume - 1f) > 0.01f || fadeIn > 0 || fadeOut > 0)) {
+            audioProcessors.add(
+                GainRamp(
+                    volume = volume,
+                    localStartMs = (seg["localStartMs"] as? Number)?.toDouble() ?: 0.0,
+                    clipDurationMs = (seg["clipDurationMs"] as? Number)?.toDouble() ?: Double.MAX_VALUE,
+                    fadeInMs = fadeIn,
+                    fadeOutMs = fadeOut,
+                )
+            )
         }
         val builder = EditedMediaItem.Builder(clipItem(seg))
             .setEffects(Effects(audioProcessors, videoEffects))

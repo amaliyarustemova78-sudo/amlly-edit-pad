@@ -159,4 +159,27 @@ void main() {
     final up = TitleClip.template('sinema', id: 'x', startMs: 0)..text = 'şiir';
     expect(up.displayText, 'ŞİİR');
   });
+
+  test('anahtar kare ve yumuşak geçiş', () {
+    final c = TimelineClip(id: 'k', assetId: 'a', track: 2, startMs: 0, inMs: 0, outMs: 4000)
+      ..keyframes.addAll([Keyframe(t: 0, scale: 1, opacity: 0), Keyframe(t: 2000, scale: 0.5, x: 0.4, opacity: 1)])
+      ..fadeInMs = 1000
+      ..fadeOutMs = 1000;
+    final mid = c.transformAt(1000);
+    expect(mid.scale, closeTo(0.75, 1e-9));
+    expect(mid.x, closeTo(0.2, 1e-9));
+    expect(c.transformAt(3000).scale, 0.5);
+    expect(c.opacityAt(500), closeTo(0.25, 1e-9));
+    expect(c.fadeGainAt(500), closeTo(0.5, 1e-9));
+    expect(c.fadeGainAt(3500), closeTo(0.5, 1e-9));
+    final back = TimelineClip.fromJson(c.toJson());
+    expect(back.keyframes.length, 2);
+    expect(back.fadeOutMs, 1000);
+    final plan = buildPlan([c], (_) => MediaAsset(
+        id: 'a', uri: 'u', name: 'n', kind: MediaKind.video, importedAt: DateTime(2026), durationMs: 9000));
+    final sched = scheduleFor(plan.single, fromMs: 0, toMs: 4000);
+    expect(sched.length, 2);
+    expect(sched.first['a0'], 0);
+    expect(sched.first['a1'], 1);
+  });
 }
