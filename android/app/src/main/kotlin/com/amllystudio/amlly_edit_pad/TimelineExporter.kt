@@ -84,17 +84,19 @@ class TimelineExporter(
         val effects = Effects(emptyList<AudioProcessor>(), videoEffects)
         val black = blackFrame()
 
-        val renderer = TitleRenderer(width, height)
+        val renderer = TitleRenderer(context, width, height)
         val videoItems = video.map { seg ->
             @Suppress("UNCHECKED_CAST")
             val titles = seg["titles"] as? List<Map<String, Any?>>
+            val lookEffects = ClipEffects.build(seg)
             val segEffects: List<Effect> = if (titles.isNullOrEmpty()) {
-                videoEffects
+                videoEffects + lookEffects
             } else {
                 val overlay: TextureOverlay = BitmapOverlay.createStaticBitmapOverlay(renderer.render(titles))
-                videoEffects + OverlayEffect(listOf(overlay))
+                videoEffects + lookEffects + OverlayEffect(listOf(overlay))
             }
-            val itemEffects = if (titles.isNullOrEmpty()) effects else Effects(emptyList<AudioProcessor>(), segEffects)
+            val itemEffects =
+                if (titles.isNullOrEmpty() && lookEffects.isEmpty()) effects else Effects(emptyList<AudioProcessor>(), segEffects)
             when (seg["type"]) {
                 "gap" -> imageItem(Uri.fromFile(black), "image/png", seg.long("durationMs"), fps, itemEffects)
                 "image" -> imageItem(Uri.parse(seg["uri"] as String), seg["mime"] as? String ?: "image/jpeg",

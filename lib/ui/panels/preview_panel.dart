@@ -3,7 +3,9 @@ import 'package:video_player/video_player.dart';
 
 import '../../app/theme.dart';
 import '../../core/format.dart';
+import '../../models/look.dart';
 import '../../models/media_asset.dart';
+import '../../models/timeline_clip.dart';
 import '../../state/playback_controller.dart';
 import '../../state/workspace_controller.dart';
 import '../widgets/common.dart';
@@ -199,11 +201,37 @@ class PreviewPanel extends StatelessWidget {
           return _Hint(icon: Icons.error_outline, text: 'Video açılamadı\n${playback.programError}');
         }
         if (asset.kind == MediaKind.image || video == null) {
-          return MediaThumb(asset: asset, path: controller.thumbPathFor(asset), fit: BoxFit.contain, iconSize: 40);
+          return _withLook(
+            clip,
+            MediaThumb(asset: asset, path: controller.thumbPathFor(asset), fit: BoxFit.contain, iconSize: 40),
+          );
         }
-        return _VideoView(controller: video);
+        return _withLook(clip, _VideoView(controller: video));
       },
     );
+  }
+
+  /// Geçiş (ölçek/kaydırma/kararma) ve renk filtresini önizlemede uygular; dışa aktarmayla aynı formül.
+  Widget _withLook(TimelineClip clip, Widget child) {
+    final look = clipLookAt(clip, controller.playhead.value);
+    final matrix = colorMatrixFor(clip);
+    var w = child;
+    if (matrix != null) w = ColorFiltered(colorFilter: ColorFilter.matrix(matrix), child: w);
+    if (look.scale != 1 || look.dx != 0 || look.dy != 0) {
+      final inner = w;
+      w = LayoutBuilder(
+        builder: (context, box) => Transform.translate(
+          offset: Offset(look.dx * box.maxWidth, look.dy * box.maxHeight),
+          child: Transform.scale(scale: look.scale, child: inner),
+        ),
+      );
+    }
+    if (look.black <= 0 && look.white <= 0) return w;
+    return Stack(fit: StackFit.expand, children: [
+      w,
+      if (look.white > 0) ColoredBox(color: Colors.white.withValues(alpha: look.white)),
+      if (look.black > 0) ColoredBox(color: Colors.black.withValues(alpha: look.black)),
+    ]);
   }
 }
 

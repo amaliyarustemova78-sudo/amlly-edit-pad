@@ -6,6 +6,7 @@ import '../../models/media_asset.dart';
 import '../../state/workspace_controller.dart';
 import '../widgets/common.dart';
 import '../../models/title_clip.dart';
+import '../../core/fonts.dart';
 
 class InspectorPanel extends StatelessWidget {
   const InspectorPanel({
@@ -408,15 +409,68 @@ class _TitleEditorState extends State<_TitleEditor> {
           ),
         ]),
         _label('Yazı tipi'),
-        Wrap(spacing: 6, children: [
-          for (final f in const [('sans', 'Düz'), ('serif', 'Tırnaklı'), ('mono', 'Daktilo')])
-            ChoiceChip(
-              label: Text(f.$2, style: const TextStyle(fontSize: 12)),
-              selected: t.font == f.$1,
-              showCheckmark: false,
-              onSelected: (_) => _set((t) => t.font = f.$1),
+        DropdownButton<String>(
+          isExpanded: true,
+          value: kFonts.any((f) => f.family == t.font) ? t.font : null,
+          hint: Text(fontLabel(t.font), style: const TextStyle(fontSize: 13)),
+          dropdownColor: AppColors.raised,
+          items: [
+            for (final f in kFonts)
+              DropdownMenuItem(
+                value: f.family,
+                child: Text('${f.label}  ·  ${f.group}',
+                    style: TextStyle(fontFamily: f.family, fontSize: 15), overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (v) {
+            if (v != null) _set((t) => t.font = v);
+          },
+        ),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          FilterChip(
+            label: const Text('BÜYÜK HARF', style: TextStyle(fontSize: 12)),
+            selected: t.uppercase,
+            onSelected: (v) => _set((t) => t.uppercase = v),
+          ),
+        ]),
+        _label('Kontur'),
+        Row(children: [
+          Expanded(
+            child: Slider(
+              value: t.strokeWidth.clamp(0.0, 0.2).toDouble(),
+              max: 0.2,
+              onChangeStart: (_) => c.beginClipEdit(),
+              onChanged: (v) => c.editTitle((t) => t.strokeWidth = v),
+              onChangeEnd: (_) => c.endClipEdit(),
+            ),
+          ),
+          for (final col in const [0xFF000000, 0xFFFFFFFF, 0xFFE84A8A])
+            GestureDetector(
+              onTap: () => _set((t) {
+                t.strokeColor = col;
+                if (t.strokeWidth == 0) t.strokeWidth = 0.08;
+              }),
+              child: Container(
+                width: 22,
+                height: 22,
+                margin: const EdgeInsets.only(left: 4),
+                decoration: BoxDecoration(
+                  color: Color(col),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: t.strokeColor == col ? AppColors.accent : AppColors.border, width: 2),
+                ),
+              ),
             ),
         ]),
+        _label('Harf aralığı'),
+        Slider(
+          value: t.letterSpacing.clamp(-0.05, 0.5).toDouble(),
+          min: -0.05,
+          max: 0.5,
+          onChangeStart: (_) => c.beginClipEdit(),
+          onChanged: (v) => c.editTitle((t) => t.letterSpacing = v),
+          onChangeEnd: (_) => c.endClipEdit(),
+        ),
         _label('Hizalama'),
         Wrap(spacing: 6, children: [
           for (final a in const [('left', Icons.format_align_left), ('center', Icons.format_align_center), ('right', Icons.format_align_right)])

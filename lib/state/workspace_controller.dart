@@ -300,8 +300,10 @@ class WorkspaceController extends ChangeNotifier {
     if (target == null || ms - target.startMs < 40 || target.endMs - ms < 40) return false;
     _record();
     final cut = target.sourceAt(ms);
-    final second = target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut);
-    target.outMs = cut;
+    final second = target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null;
+    target
+      ..outMs = cut
+      ..outAnim = null;
     _doc.clips.insert(_doc.clips.indexOf(target) + 1, second);
     _selectOnly(second.id);
     _changed();
@@ -501,9 +503,11 @@ class WorkspaceController extends ChangeNotifier {
     final cut = target.sourceAt(ms);
     _doc.clips.insert(
       _doc.clips.indexOf(target) + 1,
-      target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut),
+      target.copyWith(id: 'k${_newId()}', startMs: ms, inMs: cut)..inAnim = null,
     );
-    target.outMs = cut;
+    target
+      ..outMs = cut
+      ..outAnim = null;
   }
 
   void _cutRange(int track, int from, int to, {required bool ripple}) {
@@ -722,6 +726,131 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void endTitleEdit() => _changed();
+
+  // ---------------- Geçişler ve renk ----------------
+
+  /// Klibin hemen ardından (40 ms içinde) başlayan klip.
+  TimelineClip? nextAdjacent(TimelineClip c) {
+    TimelineClip? best;
+    for (final o in _doc.clips) {
+      if (identical(o, c) || o.track != c.track) continue;
+      if ((o.startMs - c.endMs).abs() <= 40 && (best == null || o.startMs < best.startMs)) best = o;
+    }
+    return best;
+  }
+
+  TimelineClip? prevAdjacent(TimelineClip c) {
+    for (final o in _doc.clips) {
+      if (!identical(o, c) && o.track == c.track && (c.startMs - o.endMs).abs() <= 40) return o;
+    }
+    return null;
+  }
+
+  /// Geçişin uygulanacağı görüntü klipleri: seçim, yoksa oynatma kafasındaki klip.
+  List<TimelineClip> get _transitionTargets {
+    final picked = _editTargets.where((c) => c.track == TimelineClip.videoTrack).toList();
+    if (picked.isNotEmpty) return picked;
+    final at = clipAt(TimelineClip.videoTrack, playhead.value);
+    return at == null ? const [] : [at];
+  }
+
+  /// [where]: 'end' klibin sonu ve sonraki klibin başı (kesim), 'start' yalnız başı, 'both' iki uç.
+  /// [type] null ise geçiş kaldırılır.
+  int applyTransition(String? type, {required String where, int durationMs = 500}) {
+    final targets = _transitionTargets;
+    if (targets.isEmpty) return 0;
+    _record();
+    void setIn(TimelineClip c) {
+      c.inAnim = type;
+      c.inAnimMs = type == null ? 0 : math.min(durationMs, c.durationMs ~/ 2);
+    }
+
+    void setOut(TimelineClip c) {
+      c.outAnim = type;
+      c.outAnimMs = type == null ? 0 : math.min(durationMs, c.durationMs ~/ 2);
+    }
+
+    for (final c in targets) {
+      if (where == 'start' || where == 'both') {
+        setIn(c);
+        final prev = prevAdjacent(c);
+        if (prev != null && where == 'start') setOut(prev);
+      }
+      if (where == 'end' || where == 'both') {
+        setOut(c);
+        final next = nextAdjacent(c);
+        if (next != null) setIn(next);
+      }
+    }
+    _changed();
+    return targets.length;
+  }
+
+  /// Bütün kesimlere aynı geçiş.
+  int applyTransitionToAllCuts(String? type, {int durationMs = 500}) {
+    final lane = _doc.clips.where((c) => c.track == TimelineClip.videoTrack).toList();
+    var count = 0;
+    _record();
+    for (final c in lane) {
+      final next = nextAdjacent(c);
+      if (next == null) continue;
+      c
+        ..outAnim = type
+        ..outAnimMs = type == null ? 0 : math.min(durationMs, c.durationMs ~/ 2);
+      next
+        ..inAnim = type
+        ..inAnimMs = type == null ? 0 : math.min(durationMs, next.durationMs ~/ 2);
+      count++;
+    }
+    _changed();
+    return count;
+  }
+
+  /// Filtre ve renk ayarları seçili kliplere (yoksa oynatma kafasındakine) uygulanır.
+  List<TimelineClip> get _colorTargets {
+    final picked = _editTargets.where((c) => c.track == TimelineClip.videoTrack).toList();
+    if (picked.isNotEmpty) return picked;
+    final at = clipAt(TimelineClip.videoTrack, playhead.value);
+    return at == null ? const [] : [at];
+  }
+
+  List<TimelineClip> get colorTargets => _colorTargets;
+  List<TimelineClip> get transitionTargets => _transitionTargets;
+
+  int applyFilter(String? key, {bool record = true}) {
+    final targets = _colorTargets;
+    if (targets.isEmpty) return 0;
+    if (record) _record();
+    for (final c in targets) {
+      c.filter = key;
+      c.filterAmount = 1;
+    }
+    _changed();
+    return targets.length;
+  }
+
+  void setColor(void Function(TimelineClip c) change) {
+    for (final c in _colorTargets) {
+      change(c);
+    }
+    _notify();
+  }
+
+  void resetColor() {
+    final targets = _colorTargets;
+    if (targets.isEmpty) return;
+    _record();
+    for (final c in targets) {
+      c
+        ..filter = null
+        ..filterAmount = 1
+        ..brightness = 0
+        ..contrast = 0
+        ..saturation = 0
+        ..temperature = 0;
+    }
+    _changed();
+  }
 
   // ---------------- Pano ----------------
 

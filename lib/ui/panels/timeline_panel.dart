@@ -109,23 +109,6 @@ class _TimelinePanelState extends State<TimelinePanel> {
           ),
           onPressed: selectedAsset == null ? null : widget.onAddSelected,
         ),
-        PopupMenuButton<String>(
-          tooltip: 'Yazı ekle (T)',
-          color: AppColors.raised,
-          onSelected: (key) {
-            p.pause();
-            c.addTitle(key);
-          },
-          itemBuilder: (context) => [
-            for (final t in TitleClip.templates)
-              PopupMenuItem<String>(value: t.$1, child: Text(t.$2, style: const TextStyle(fontSize: 13))),
-          ],
-          child: const SizedBox(
-            width: 30,
-            height: 30,
-            child: Icon(Icons.text_fields, size: 18, color: AppColors.textSecondary),
-          ),
-        ),
         ToolButton(
           size: 30,
           icon: Icons.near_me_outlined,

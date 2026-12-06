@@ -1,10 +1,16 @@
-## AmllyEdit Pad v0.6.0: Yazı ve başlıklar
+## AmllyEdit Pad v0.7.0: Kütüphane, yazı şablonları, geçişler ve filtreler
 
-**Yenilikler**
-- **Yazı kanalı (T1):** Zaman çizelgesinin en üstünde yazılar için ayrı bir kanal var. Yazılar videonun üstünde görünür. Kanalda sürükleyerek taşınır, kenarlarındaki tutamaçlarla uzatılıp kısaltılır.
-- **Hazır şablonlar** (zaman çizelgesindeki **T** düğmesi): Başlık, Altyazı, Alt bant (isim/unvan, yarı saydam kutulu), Düğün yazısı (tırnaklı yazı tipi, şampanya rengi) ve Kutulu yazı.
-- **Kısayollar:** **T** oynatma kafasına başlık, **Shift+T** altyazı ekler. Seçili yazıyı **Delete** siler, **Ctrl+D** çoğaltır.
-- **Yazı düzenleme (Denetçi):** Metin (birden fazla satır), boyut, 8 hazır renk, kalın, gölge, arka plan kutusu, yazı tipi (düz / tırnaklı / daktilo), hizalama ve 9 noktalı hızlı konum.
-- **Önizlemede sürükle:** Yazıyı Program monitöründe parmakla tutup istediğin yere taşı.
-- **Dışa aktarma:** Yazılar videoya, önizlemede görünen konum ve ölçülerle işlenir. Yalnızca yazıdan oluşan bir kurgu bile (siyah zemin üstüne) dışa aktarılabilir.
-- Yazı alanına yazı yazarken klavye kısayolları devre dışı kalır.
+**Yeni kütüphane paneli (sol taraf).** Araçlar tek yerde, CapCut tarzı sekmelerde toplandı: **Medya · Yazı · Geçiş · Filtre**. Zaman çizelgesi başlığındaki kalabalık azaltıldı.
+
+**Yazı: 26 şablon, 6 kategori** (Temel, Sosyal medya, Düğün, Sinematik, Altyazı, Alt bant). Her şablon galeride kendi görünümüyle önizlenir. Dokununca oynatma kafasına eklenir; bir yazı seçiliyken dokunursan o yazının stili değişir, metin korunur.
+- **19 gerçek tasarım yazı tipi:** Poppins, Bebas Neue, Anton, Cinzel, DM Serif, Great Vibes, Alex Brush, Parisienne, Pacifico, Bangers, Monoton ve diğerleri. Hepsinin Türkçe karakterleri (ğ, ş, ı, İ, ç, ö, ü) tek tek doğrulandı.
+- Yeni ayarlar: **kontur** (TikTok tarzı çerçeveli yazı), **harf aralığı**, **BÜYÜK HARF** (Türkçe i → İ doğru çevrilir).
+
+**Geçiş: 9 geçiş, galeride canlı önizlemeli.** Siyaha karar, Beyaza aç, Flaş, Yakınlaş, Uzaklaş, Sola, Sağa, Yukarı ve Aşağı kaydır.
+- Nereye uygulanacağı seçilebilir: kesime (klibin sonu ve sonraki klibin başı), başa ya da iki uca. Süre 0,3 / 0,5 / 0,8 / 1,2 sn.
+- **Tüm kesimlere** tek dokunuşla uygulanabilir.
+
+**Filtre: 12 hazır filtre.** Sinematik, Sıcak düğün, Altın saat, Canlı, Soğuk, Soluk film, Vintage, Siyah-beyaz, Noir, Pastel, Gece ve Dram. Filtreler seçili klibin kendi karesiyle önizlenir.
+- İnce ayar: yoğunluk, parlaklık, kontrast, doygunluk, sıcaklık.
+
+Geçişler, filtreler ve yazılar önizlemede ve dışa aktarılan videoda aynı formülle uygulanır.

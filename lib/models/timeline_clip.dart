@@ -10,6 +10,16 @@ class TimelineClip {
     this.volume = 1,
     this.muted = false,
     this.speed = 1,
+    this.inAnim,
+    this.inAnimMs = 0,
+    this.outAnim,
+    this.outAnimMs = 0,
+    this.filter,
+    this.filterAmount = 1,
+    this.brightness = 0,
+    this.contrast = 0,
+    this.saturation = 0,
+    this.temperature = 0,
   });
 
   factory TimelineClip.fromJson(Map<String, Object?> j) {
@@ -24,6 +34,16 @@ class TimelineClip {
       volume: (j['volume'] as num?)?.toDouble() ?? 1,
       muted: (j['muted'] as bool?) ?? false,
       speed: ((j['speed'] as num?)?.toDouble() ?? 1).clamp(0.1, 16).toDouble(),
+      inAnim: j['inAnim'] as String?,
+      inAnimMs: n(j['inAnimMs']),
+      outAnim: j['outAnim'] as String?,
+      outAnimMs: n(j['outAnimMs']),
+      filter: j['filter'] as String?,
+      filterAmount: (j['filterAmount'] as num?)?.toDouble() ?? 1,
+      brightness: (j['brightness'] as num?)?.toDouble() ?? 0,
+      contrast: (j['contrast'] as num?)?.toDouble() ?? 0,
+      saturation: (j['saturation'] as num?)?.toDouble() ?? 0,
+      temperature: (j['temperature'] as num?)?.toDouble() ?? 0,
     );
   }
 
@@ -44,6 +64,20 @@ class TimelineClip {
   /// Oynatma hızı: 0.5 yavaş çekim, 2 iki kat hızlı. Çizelgedeki süre buna göre değişir.
   double speed;
 
+  /// Giriş/çıkış geçişi (look.dart'taki kTransitions anahtarları) ve süreleri.
+  String? inAnim;
+  int inAnimMs;
+  String? outAnim;
+  int outAnimMs;
+
+  /// Renk: hazır filtre ve ince ayarlar (−1..1).
+  String? filter;
+  double filterAmount;
+  double brightness;
+  double contrast;
+  double saturation;
+  double temperature;
+
   int get sourceLengthMs => outMs - inMs;
   int get durationMs => (sourceLengthMs / speed).round();
 
@@ -62,6 +96,16 @@ class TimelineClip {
         volume: volume,
         muted: muted,
         speed: speed,
+        inAnim: inAnim,
+        inAnimMs: inAnimMs,
+        outAnim: outAnim,
+        outAnimMs: outAnimMs,
+        filter: filter,
+        filterAmount: filterAmount,
+        brightness: brightness,
+        contrast: contrast,
+        saturation: saturation,
+        temperature: temperature,
       );
 
   Map<String, Object?> toJson() => {
@@ -74,5 +118,15 @@ class TimelineClip {
         'volume': volume,
         'muted': muted,
         'speed': speed,
+        'inAnim': inAnim,
+        'inAnimMs': inAnimMs,
+        'outAnim': outAnim,
+        'outAnimMs': outAnimMs,
+        'filter': filter,
+        'filterAmount': filterAmount,
+        'brightness': brightness,
+        'contrast': contrast,
+        'saturation': saturation,
+        'temperature': temperature,
       };
 }

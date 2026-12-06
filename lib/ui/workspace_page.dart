@@ -9,6 +9,7 @@ import '../state/playback_controller.dart';
 import '../state/workspace_controller.dart';
 import 'export_dialog.dart';
 import 'panels/inspector_panel.dart';
+import 'panels/library_panel.dart';
 import 'panels/media_panel.dart';
 import 'panels/preview_panel.dart';
 import 'panels/timeline_panel.dart';
@@ -555,17 +556,21 @@ class _WorkspacePageState extends State<WorkspacePage> {
       first: SplitPane(
         key: ValueKey('sol-$epoch'),
         axis: Axis.horizontal,
-        initialFraction: c.layoutValue('sol', 0.26),
-        defaultFraction: 0.26,
-        minFirst: 200,
+        initialFraction: c.layoutValue('sol', 0.3),
+        defaultFraction: 0.3,
+        minFirst: 260,
         minSecond: 420,
         onChanged: (v) => c.setLayoutValue('sol', v),
-        first: MediaPanel(
+        first: LibraryPanel(
           controller: c,
-          onImport: _import,
-          onRemove: _remove,
-          onRelink: _relink,
-          onAddToTimeline: _addToTimeline,
+          playback: _playback,
+          media: MediaPanel(
+            controller: c,
+            onImport: _import,
+            onRemove: _remove,
+            onRelink: _relink,
+            onAddToTimeline: _addToTimeline,
+          ),
         ),
         second: SplitPane(
           key: ValueKey('orta-$epoch'),

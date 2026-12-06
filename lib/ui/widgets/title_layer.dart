@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import '../../core/fonts.dart';
 import '../../models/title_clip.dart';
 
 TextAlign titleTextAlign(String align) => switch (align) {
@@ -9,11 +10,6 @@ TextAlign titleTextAlign(String align) => switch (align) {
       _ => TextAlign.center,
     };
 
-String? titleFontFamily(String font) => switch (font) {
-      'serif' => 'serif',
-      'mono' => 'monospace',
-      _ => null,
-    };
 
 /// Bir yazının kare içindeki görünümü. Boyutlar kare yüksekliğine oranlıdır;
 /// dışa aktarmadaki Kotlin çizimiyle aynı ölçüleri kullanır.
@@ -36,22 +32,47 @@ class TitleView extends StatelessWidget {
         borderRadius: hasBg ? BorderRadius.circular(fs * 0.15) : null,
         border: selected ? Border.all(color: AppColors.accent, width: 1.5) : null,
       ),
-      child: Text(
-        title.text.isEmpty ? ' ' : title.text,
-        textAlign: titleTextAlign(title.align),
-        textScaler: TextScaler.noScaling,
-        style: TextStyle(
-          fontSize: fs,
-          height: 1.2,
-          color: Color(title.color),
-          fontWeight: title.bold ? FontWeight.w700 : FontWeight.w400,
-          fontFamily: titleFontFamily(title.font),
-          shadows: title.shadow
-              ? [Shadow(color: const Color(0xAA000000), blurRadius: fs * 0.08, offset: Offset(0, fs * 0.03))]
-              : null,
-        ),
+      child: _text(fs),
+    );
+  }
+
+  Widget _text(double fs) {
+    final text = title.displayText.isEmpty ? ' ' : title.displayText;
+    final base = TextStyle(
+      fontSize: fs,
+      height: 1.2,
+      letterSpacing: title.letterSpacing * fs,
+      fontWeight: title.bold ? FontWeight.w700 : FontWeight.w400,
+      fontFamily: fontFamilyFor(title.font),
+    );
+    final fill = Text(
+      text,
+      textAlign: titleTextAlign(title.align),
+      textScaler: TextScaler.noScaling,
+      style: base.copyWith(
+        color: Color(title.color),
+        shadows: title.shadow && title.strokeWidth <= 0
+            ? [Shadow(color: const Color(0xAA000000), blurRadius: fs * 0.08, offset: Offset(0, fs * 0.03))]
+            : null,
       ),
     );
+    if (title.strokeWidth <= 0) return fill;
+    final stroke = Text(
+      text,
+      textAlign: titleTextAlign(title.align),
+      textScaler: TextScaler.noScaling,
+      style: base.copyWith(
+        foreground: Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = title.strokeWidth * fs * 2
+          ..color = Color(title.strokeColor),
+        shadows: title.shadow
+            ? [Shadow(color: const Color(0xAA000000), blurRadius: fs * 0.08, offset: Offset(0, fs * 0.03))]
+            : null,
+      ),
+    );
+    return Stack(children: [stroke, fill]);
   }
 }
 

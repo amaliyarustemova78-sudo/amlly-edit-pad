@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:flutter/services.dart';
 
+import '../models/look.dart';
 import '../models/media_asset.dart';
 import '../models/timeline_clip.dart';
 import '../models/title_clip.dart';
@@ -92,6 +93,24 @@ List<Map<String, Object?>> buildSegments({
     cursor = until;
   }
 
+  /// Klip parçasına geçiş ve renk bilgisini ekler (parçanın klip içindeki başlangıcıyla).
+  Map<String, Object?> withLook(Map<String, Object?> m, TimelineClip c, int a) {
+    if (track != TimelineClip.videoTrack) return m;
+    if (c.inAnim != null || c.outAnim != null) {
+      m['look'] = {
+        'localStartMs': a - c.startMs,
+        'durationMs': c.durationMs,
+        'inType': c.inAnim,
+        'inMs': c.inAnimMs,
+        'outType': c.outAnim,
+        'outMs': c.outAnimMs,
+      };
+    }
+    final color = colorMatrixFor(c);
+    if (color != null) m['color'] = color;
+    return m;
+  }
+
   for (final c in lane) {
     final asset = assetOf(c.assetId);
     if (asset == null || asset.offline) continue;
@@ -100,12 +119,13 @@ List<Map<String, Object?>> buildSegments({
     if (end - start < 20) continue;
     gap(start);
     if (asset.kind == MediaKind.image) {
-      emit((a, b) => {'type': 'image', 'uri': asset.uri, 'mime': asset.mime, 'durationMs': b - a}, start, end);
+      emit((a, b) => withLook({'type': 'image', 'uri': asset.uri, 'mime': asset.mime, 'durationMs': b - a}, c, a),
+          start, end);
     } else if (track == TimelineClip.audioTrack && (c.muted || c.volume <= 0)) {
       emit((a, b) => {'type': 'gap', 'durationMs': b - a}, start, end);
     } else {
       emit(
-        (a, b) => {
+        (a, b) => withLook({
           'type': 'clip',
           'uri': asset.uri,
           'mime': asset.mime,
@@ -114,7 +134,7 @@ List<Map<String, Object?>> buildSegments({
           'speed': c.speed,
           'volume': c.volume,
           'muted': c.muted || c.volume <= 0,
-        },
+        }, c, a),
         start,
         end,
       );

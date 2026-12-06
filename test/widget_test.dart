@@ -6,6 +6,7 @@ import 'package:amlly_edit_pad/models/project_doc.dart';
 import 'package:amlly_edit_pad/models/timeline_clip.dart';
 import 'package:amlly_edit_pad/services/export_service.dart';
 import 'package:amlly_edit_pad/models/title_clip.dart';
+import 'package:amlly_edit_pad/models/look.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -131,5 +132,21 @@ void main() {
     final back = TitleClip.fromJson(title.toJson());
     expect(back.text, 'Altyazı metni');
     expect(back.y, 0.92);
+  });
+
+  test('geçiş ve renk', () {
+    final mid = lookAt(localMs: 750, durationMs: 1000, outType: 'fade_black', outMs: 500);
+    expect(mid.black, closeTo(0.5, 0.01));
+    expect(lookAt(localMs: 100, durationMs: 1000, outType: 'fade_black', outMs: 500).isIdentity, isTrue);
+    final start = lookAt(localMs: 0, durationMs: 1000, inType: 'slide_left', inMs: 500);
+    expect(start.dx, closeTo(1, 0.001));
+    final plain = TimelineClip(id: 'p', assetId: 'a', track: 0, startMs: 0, inMs: 0, outMs: 1000);
+    expect(colorMatrixFor(plain), isNull);
+    plain.filter = 'sb';
+    final m = colorMatrixFor(plain)!;
+    expect(m[0], closeTo(m[5], 1e-9));
+    expect(kTitleTemplates.map((t) => t.key).toSet().length, kTitleTemplates.length);
+    final up = TitleClip.template('sinema', id: 'x', startMs: 0)..text = 'şiir';
+    expect(up.displayText, 'ŞİİR');
   });
 }
