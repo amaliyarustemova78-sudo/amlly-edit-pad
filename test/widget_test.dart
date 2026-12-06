@@ -5,6 +5,7 @@ import 'package:amlly_edit_pad/models/media_asset.dart';
 import 'package:amlly_edit_pad/models/project_doc.dart';
 import 'package:amlly_edit_pad/models/timeline_clip.dart';
 import 'package:amlly_edit_pad/services/export_service.dart';
+import 'package:amlly_edit_pad/models/title_clip.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -113,5 +114,22 @@ void main() {
     final back = TimelineClip.fromJson(c.toJson());
     expect(back.speed, 2);
     expect(back.volume, 1);
+  });
+
+  test('yazılar parçaları böler', () {
+    final asset = MediaAsset(
+        id: 'a', uri: 'content://v', name: 'v.mp4', kind: MediaKind.video, importedAt: DateTime(2026), durationMs: 10000);
+    final clips = [TimelineClip(id: '1', assetId: 'a', track: 0, startMs: 0, inMs: 0, outMs: 6000)];
+    final title = TitleClip.template('altyazi', id: 't', startMs: 2000)..durationMs = 2000;
+    final segs = buildSegments(
+        clips: clips, track: 0, fromMs: 0, toMs: 6000, assetOf: (_) => asset, titles: [title]);
+    expect(segs.length, 3);
+    expect(segs[0]['titles'], isNull);
+    expect((segs[1]['titles'] as List).length, 1);
+    expect(segs[1]['inMs'], 2000);
+    expect(segs[1]['outMs'], 4000);
+    final back = TitleClip.fromJson(title.toJson());
+    expect(back.text, 'Altyazı metni');
+    expect(back.y, 0.92);
   });
 }

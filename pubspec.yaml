@@ -1,7 +1,7 @@
 name: amlly_edit_pad
 description: "AmllyEdit Pad - tablet icin profesyonel video kurgu studyosu"
 publish_to: 'none'
-version: 0.5.0+6
+version: 0.6.0+7
 
 environment:
   sdk: ^3.5.0

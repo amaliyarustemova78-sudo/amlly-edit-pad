@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../models/media_asset.dart';
 import '../models/timeline_clip.dart';
+import '../models/title_clip.dart';
 
 /// Dışa aktarma ayarları.
 class ExportSettings {
@@ -46,18 +47,48 @@ class ExportResultInfo {
 }
 
 /// Kanal içeriğini [from, to) aralığında sıralı parçalara çevirir; aradaki boşluklar "gap" olur.
+/// Görüntü kanalında parçalar yazıların başlangıç/bitiş anlarından da bölünür ve
+/// her parçaya o sırada ekranda olan yazılar ('titles') eklenir.
 List<Map<String, Object?>> buildSegments({
   required List<TimelineClip> clips,
   required int track,
   required int fromMs,
   required int toMs,
   required MediaAsset? Function(String id) assetOf,
+  List<TitleClip> titles = const [],
 }) {
   final lane = clips.where((c) => c.track == track).toList()..sort((a, b) => a.startMs.compareTo(b.startMs));
+  final useTitles = track == TimelineClip.videoTrack && titles.isNotEmpty;
+  final cuts = useTitles
+      ? ({for (final t in titles) ...[t.startMs, t.endMs]}.where((c) => c > fromMs && c < toMs).toList()..sort())
+      : const <int>[];
   final out = <Map<String, Object?>>[];
+
+  void emit(Map<String, Object?> Function(int a, int b) make, int a, int b) {
+    void add(int x, int y) {
+      if (y - x < 20) return;
+      final m = make(x, y);
+      if (useTitles) {
+        final mid = (x + y) ~/ 2;
+        final active = titles.where((t) => t.contains(mid)).map((t) => t.renderSpec()).toList();
+        if (active.isNotEmpty) m['titles'] = active;
+      }
+      out.add(m);
+    }
+
+    var s = a;
+    for (final c in cuts) {
+      if (c > s && c < b) {
+        add(s, c);
+        s = c;
+      }
+    }
+    add(s, b);
+  }
+
   var cursor = fromMs;
   void gap(int until) {
-    if (until - cursor >= 20) out.add({'type': 'gap', 'durationMs': until - cursor});
+    if (until > cursor) emit((a, b) => {'type': 'gap', 'durationMs': b - a}, cursor, until);
     cursor = until;
   }
 
@@ -69,20 +100,24 @@ List<Map<String, Object?>> buildSegments({
     if (end - start < 20) continue;
     gap(start);
     if (asset.kind == MediaKind.image) {
-      out.add({'type': 'image', 'uri': asset.uri, 'mime': asset.mime, 'durationMs': end - start});
+      emit((a, b) => {'type': 'image', 'uri': asset.uri, 'mime': asset.mime, 'durationMs': b - a}, start, end);
     } else if (track == TimelineClip.audioTrack && (c.muted || c.volume <= 0)) {
-      out.add({'type': 'gap', 'durationMs': end - start});
+      emit((a, b) => {'type': 'gap', 'durationMs': b - a}, start, end);
     } else {
-      out.add({
-        'type': 'clip',
-        'uri': asset.uri,
-        'mime': asset.mime,
-        'inMs': c.sourceAt(start),
-        'outMs': c.sourceAt(end),
-        'speed': c.speed,
-        'volume': c.volume,
-        'muted': c.muted || c.volume <= 0,
-      });
+      emit(
+        (a, b) => {
+          'type': 'clip',
+          'uri': asset.uri,
+          'mime': asset.mime,
+          'inMs': c.sourceAt(a),
+          'outMs': c.sourceAt(b),
+          'speed': c.speed,
+          'volume': c.volume,
+          'muted': c.muted || c.volume <= 0,
+        },
+        start,
+        end,
+      );
     }
     cursor = end;
   }
@@ -109,6 +144,7 @@ class ExportService {
     required ExportSettings settings,
     required List<TimelineClip> clips,
     required MediaAsset? Function(String id) assetOf,
+    List<TitleClip> titles = const [],
   }) async {
     progress.value = 0;
     final video = buildSegments(
@@ -117,6 +153,7 @@ class ExportService {
       fromMs: settings.fromMs,
       toMs: settings.toMs,
       assetOf: assetOf,
+      titles: titles,
     );
     final audio = buildSegments(
       clips: clips,
@@ -125,7 +162,7 @@ class ExportService {
       toMs: settings.toMs,
       assetOf: assetOf,
     );
-    if (!video.any((s) => s['type'] != 'gap')) {
+    if (!video.any((s) => s['type'] != 'gap' || s['titles'] != null)) {
       throw PlatformException(code: 'EMPTY', message: 'Seçilen aralıkta görüntü kanalında (V1) klip yok');
     }
     final raw = await _channel.invokeMapMethod<String, Object?>('start', {

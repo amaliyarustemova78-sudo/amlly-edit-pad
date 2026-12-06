@@ -7,12 +7,14 @@ import '../../app/theme.dart';
 import '../../core/format.dart';
 import '../../models/media_asset.dart';
 import '../../models/timeline_clip.dart';
+import '../../models/title_clip.dart';
 import '../../state/playback_controller.dart';
 import '../../state/workspace_controller.dart';
 import '../widgets/common.dart';
 
 const double _headerWidth = 64;
 const double _rulerHeight = 26;
+const double _titleHeight = 34;
 const double _videoHeight = 58;
 const double _audioHeight = 44;
 
@@ -107,6 +109,23 @@ class _TimelinePanelState extends State<TimelinePanel> {
           ),
           onPressed: selectedAsset == null ? null : widget.onAddSelected,
         ),
+        PopupMenuButton<String>(
+          tooltip: 'Yazı ekle (T)',
+          color: AppColors.raised,
+          onSelected: (key) {
+            p.pause();
+            c.addTitle(key);
+          },
+          itemBuilder: (context) => [
+            for (final t in TitleClip.templates)
+              PopupMenuItem<String>(value: t.$1, child: Text(t.$2, style: const TextStyle(fontSize: 13))),
+          ],
+          child: const SizedBox(
+            width: 30,
+            height: 30,
+            child: Icon(Icons.text_fields, size: 18, color: AppColors.textSecondary),
+          ),
+        ),
         ToolButton(
           size: 30,
           icon: Icons.near_me_outlined,
@@ -134,7 +153,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
             'Seçili klipleri çizelgeden kaldırır. Shift+Delete boşluğu da kapatır. Havuzdaki dosya kalır.',
             shortcut: 'Delete',
           ),
-          onPressed: selectedClip == null ? null : widget.onDeleteClip,
+          onPressed: selectedClip == null && c.selectedTitle == null ? null : widget.onDeleteClip,
         ),
         const SizedBox(width: 6),
         ToolButton(
@@ -162,7 +181,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
         final contentWidth = math.max(_viewport, (c.timelineEndMs / 1000 + 20) * pps);
         return SingleChildScrollView(
           child: SizedBox(
-            height: _rulerHeight + _videoHeight + _audioHeight + 40,
+            height: _rulerHeight + _titleHeight + _videoHeight + _audioHeight + 40,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -179,6 +198,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               _ruler(),
+                              _titleLane(),
                               _lane(TimelineClip.videoTrack, _videoHeight, AppColors.videoLane),
                               _lane(TimelineClip.audioTrack, _audioHeight, AppColors.audioLane),
                               if (c.clips.isEmpty)
@@ -196,7 +216,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
                             builder: (context, ms, child) => Positioned(
                               left: ms / 1000 * pps - 1,
                               top: 0,
-                              height: _rulerHeight + _videoHeight + _audioHeight,
+                              height: _rulerHeight + _titleHeight + _videoHeight + _audioHeight,
                               child: child!,
                             ),
                             child: IgnorePointer(
@@ -239,6 +259,7 @@ class _TimelinePanelState extends State<TimelinePanel> {
             border: Border(bottom: BorderSide(color: AppColors.border), right: BorderSide(color: AppColors.border)),
           ),
         ),
+        header('T1', Icons.title, _titleHeight),
         header('V1', Icons.videocam_outlined, _videoHeight),
         header('A1', Icons.graphic_eq, _audioHeight),
       ]),
@@ -302,6 +323,116 @@ class _TimelinePanelState extends State<TimelinePanel> {
           ],
         ),
       ),
+      ),
+    );
+  }
+
+  Widget _titleLane() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (d) {
+        c.selectTitle(null);
+        _scrubTo(d.localPosition.dx);
+      },
+      child: Container(
+        height: _titleHeight,
+        decoration: const BoxDecoration(
+          color: Color(0xFF221D2B),
+          border: Border(bottom: BorderSide(color: AppColors.border)),
+        ),
+        child: Stack(
+          children: [
+            for (final t in c.titles)
+              Positioned(
+                left: t.startMs / 1000 * pps,
+                width: math.max(6, t.durationMs / 1000 * pps),
+                top: 3,
+                bottom: 3,
+                child: _titleView(t),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _titleView(TitleClip t) {
+    final selected = t.id == c.selectedTitleId;
+    Widget handle(bool head) => Positioned(
+          left: head ? 0 : null,
+          right: head ? null : 0,
+          top: 0,
+          bottom: 0,
+          width: 14,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (_) {
+              p.pause();
+              _dragDx = 0;
+              c.beginTitleMove(t.id);
+            },
+            onHorizontalDragUpdate: (d) {
+              _dragDx += d.delta.dx;
+              c.updateTitleTrim(t.id, head: head, deltaMs: (_dragDx / pps * 1000).round());
+            },
+            onHorizontalDragEnd: (_) => c.endTitleEdit(),
+            onHorizontalDragCancel: c.endTitleEdit,
+            child: Align(
+              alignment: head ? Alignment.centerLeft : Alignment.centerRight,
+              child: Container(
+                width: 5,
+                margin: const EdgeInsets.symmetric(vertical: 3),
+                decoration: BoxDecoration(color: AppColors.playhead, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+          ),
+        );
+    return GestureDetector(
+      onTapUp: (_) {
+        p.pause();
+        c.selectTitle(t.id);
+      },
+      onHorizontalDragStart: (_) {
+        p.pause();
+        c.selectTitle(t.id);
+        _dragDx = 0;
+        c.beginTitleMove(t.id);
+      },
+      onHorizontalDragUpdate: (d) {
+        _dragDx += d.delta.dx;
+        c.updateTitleMove(t.id, (_dragDx / pps * 1000).round());
+      },
+      onHorizontalDragEnd: (_) => c.endTitleEdit(),
+      onHorizontalDragCancel: c.endTitleEdit,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            alignment: Alignment.centerLeft,
+            decoration: BoxDecoration(
+              color: const Color(0xFF4A3D5E),
+              borderRadius: BorderRadius.circular(4),
+              border: Border.all(color: selected ? AppColors.playhead : const Color(0xFF6A5A82), width: selected ? 2 : 1),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.title, size: 12, color: AppColors.textPrimary),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Text(
+                    t.firstLine,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.clip,
+                    style: const TextStyle(fontSize: 11, color: AppColors.textPrimary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (selected && t.durationMs / 1000 * pps > 36) ...[handle(true), handle(false)],
+        ],
       ),
     );
   }

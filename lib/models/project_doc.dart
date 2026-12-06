@@ -1,5 +1,6 @@
 import 'media_asset.dart';
 import 'timeline_clip.dart';
+import 'title_clip.dart';
 
 class ProjectDoc {
   ProjectDoc({
@@ -13,12 +14,14 @@ class ProjectDoc {
     this.playheadMs = 0,
     this.pxPerSecond = 40,
     List<int>? markers,
+    List<TitleClip>? titles,
     this.snapping = true,
     this.aspect = '16:9',
     this.showSafeArea = false,
     this.revision = 0,
   })  : clips = clips ?? <TimelineClip>[],
-        markers = markers ?? <int>[];
+        markers = markers ?? <int>[],
+        titles = titles ?? <TitleClip>[];
 
   factory ProjectDoc.empty() {
     final now = DateTime.now();
@@ -76,6 +79,11 @@ class ProjectDoc {
             if (m is num) m.toInt(),
       ],
       snapping: (j['snapping'] as bool?) ?? true,
+      titles: [
+        if (j['titles'] is List)
+          for (final t in j['titles'] as List)
+            if (t is Map) TitleClip.fromJson(t.cast<String, Object?>()),
+      ],
       playheadMs: (j['playheadMs'] as num?)?.toInt() ?? 0,
       pxPerSecond: (j['pxPerSecond'] as num?)?.toDouble() ?? 40,
       aspect: (j['aspect'] as String?) ?? '16:9',
@@ -95,6 +103,7 @@ class ProjectDoc {
   final List<TimelineClip> clips;
   int playheadMs;
   final List<int> markers;
+  final List<TitleClip> titles;
   bool snapping;
   double pxPerSecond;
   String aspect;
@@ -116,6 +125,7 @@ class ProjectDoc {
         'pxPerSecond': pxPerSecond,
         'clips': [for (final c in clips) c.toJson()],
         'markers': markers,
+        'titles': [for (final t in titles) t.toJson()],
         'snapping': snapping,
       };
 }

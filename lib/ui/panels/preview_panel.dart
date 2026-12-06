@@ -7,6 +7,7 @@ import '../../models/media_asset.dart';
 import '../../state/playback_controller.dart';
 import '../../state/workspace_controller.dart';
 import '../widgets/common.dart';
+import '../widgets/title_layer.dart';
 
 const List<(String, String)> kAspectOptions = [
   ('16:9', 'Yatay · YouTube'),
@@ -150,7 +151,7 @@ class PreviewPanel extends StatelessWidget {
   }
 
   Widget _programView() {
-    if (controller.clips.isEmpty) {
+    if (controller.clips.isEmpty && controller.titles.isEmpty) {
       return const _Hint(
         icon: Icons.view_timeline_outlined,
         text: 'Zaman çizelgesi boş.\nHavuzdaki bir dosyaya çift dokun ya da ⊕ ile ekle.',
@@ -159,6 +160,35 @@ class PreviewPanel extends StatelessWidget {
     return ValueListenableBuilder<int>(
       valueListenable: controller.playhead,
       builder: (context, value, child) {
+        final titles = controller.titlesAt(value);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            _programBase(),
+            if (titles.isNotEmpty)
+              TitleLayer(
+                titles: titles,
+                selectedId: controller.selectedTitleId,
+                onSelect: (id) {
+                  playback.pause();
+                  controller.selectTitle(id);
+                },
+                onDragStart: () => controller.beginClipEdit(),
+                onDrag: (dx, dy) => controller.editTitle((t) {
+                  t.x = (t.x + dx).clamp(0.0, 1.0).toDouble();
+                  t.y = (t.y + dy).clamp(0.0, 1.0).toDouble();
+                }),
+                onDragEnd: controller.endClipEdit,
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _programBase() {
+    return Builder(
+      builder: (context) {
         final clip = playback.programClip;
         if (clip == null) return const SizedBox.expand();
         final asset = controller.assetById(clip.assetId);

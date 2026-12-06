@@ -95,6 +95,7 @@ class _ExportDialogState extends State<ExportDialog> {
         ),
         clips: c.clips,
         assetOf: c.assetById,
+        titles: c.titles,
       );
       if (!mounted) return;
       setState(() {

@@ -10,6 +10,7 @@ import '../core/native_media.dart';
 import '../models/media_asset.dart';
 import '../models/project_doc.dart';
 import '../models/timeline_clip.dart';
+import '../models/title_clip.dart';
 import '../services/project_store.dart';
 
 enum SaveState { saved, pending, saving, failed }
@@ -58,6 +59,9 @@ class WorkspaceController extends ChangeNotifier {
 
   String? _selectedId;
   String? _selectedClipId;
+  String? _selectedTitleId;
+  int _titleStart = 0;
+  int _titleEnd = 0;
   final Set<String> _clipSel = <String>{};
   final List<TimelineClip> _clipboard = <TimelineClip>[];
   final Map<String, (int?, int?)> _sourceMarks = <String, (int?, int?)>{};
@@ -105,6 +109,9 @@ class WorkspaceController extends ChangeNotifier {
     var end = 0;
     for (final c in _doc.clips) {
       if (c.endMs > end) end = c.endMs;
+    }
+    for (final t in _doc.titles) {
+      if (t.endMs > end) end = t.endMs;
     }
     return end;
   }
@@ -166,6 +173,7 @@ class WorkspaceController extends ChangeNotifier {
 
   /// [additive]: Ctrl/Shift ile çoklu seçim (seçiliyse çıkarır).
   void selectClip(String? id, {bool additive = false}) {
+    _selectedTitleId = null;
     if (id == null) {
       _clipSel.clear();
       _selectedClipId = null;
@@ -183,6 +191,7 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void _selectOnly(String id) {
+    _selectedTitleId = null;
     _clipSel
       ..clear()
       ..add(id);
@@ -191,6 +200,7 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void selectAllClips() {
+    _selectedTitleId = null;
     _clipSel
       ..clear()
       ..addAll(_doc.clips.map((c) => c.id));
@@ -202,6 +212,7 @@ class WorkspaceController extends ChangeNotifier {
   void clearSelection() {
     _selectedId = null;
     _selectedClipId = null;
+    _selectedTitleId = null;
     _clipSel.clear();
     _notify();
   }
@@ -612,6 +623,106 @@ class WorkspaceController extends ChangeNotifier {
     return true;
   }
 
+  // ---------------- Yazılar (T1) ----------------
+
+  List<TitleClip> get titles => List.unmodifiable(_doc.titles);
+  String? get selectedTitleId => _selectedTitleId;
+  TitleClip? get selectedTitle => _selectedTitleId == null ? null : titleById(_selectedTitleId!);
+
+  TitleClip? titleById(String id) {
+    for (final t in _doc.titles) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  /// [ms] anında ekranda olan yazılar (çizim sırasıyla).
+  List<TitleClip> titlesAt(int ms) => _doc.titles.where((t) => t.contains(ms)).toList();
+
+  void selectTitle(String? id) {
+    _selectedTitleId = id;
+    _clipSel.clear();
+    _selectedClipId = null;
+    _focus = FocusArea.timeline;
+    _notify();
+  }
+
+  void addTitle(String template, {int? atMs}) {
+    _record();
+    final t = TitleClip.template(template, id: 't${_newId()}', startMs: math.max(0, atMs ?? playhead.value));
+    _doc.titles.add(t);
+    selectTitle(t.id);
+    _changed();
+  }
+
+  /// Seçili yazıyı değiştirir. Kaydırıcı ve yazım için [beginClipEdit] / [endClipEdit] ile sarılır.
+  void editTitle(void Function(TitleClip t) change, {bool record = false, bool save = false}) {
+    final t = selectedTitle;
+    if (t == null) return;
+    if (record) _record();
+    change(t);
+    if (save) {
+      _changed();
+    } else {
+      _notify();
+    }
+  }
+
+  bool deleteSelectedTitle() {
+    final t = selectedTitle;
+    if (t == null) return false;
+    _record();
+    _doc.titles.remove(t);
+    _selectedTitleId = null;
+    _changed();
+    return true;
+  }
+
+  bool duplicateSelectedTitle() {
+    final t = selectedTitle;
+    if (t == null) return false;
+    _record();
+    final copy = t.copyWith(id: 't${_newId()}', startMs: t.endMs);
+    _doc.titles.add(copy);
+    _selectedTitleId = copy.id;
+    _changed();
+    return true;
+  }
+
+  void beginTitleMove(String id) {
+    final t = titleById(id);
+    if (t == null) return;
+    _record();
+    _titleStart = t.startMs;
+    _titleEnd = t.endMs;
+  }
+
+  void updateTitleMove(String id, int deltaMs) {
+    final t = titleById(id);
+    if (t == null) return;
+    var start = _snapEdge(_titleStart + deltaMs, t);
+    if (start == _titleStart + deltaMs) start = _snapEdge(_titleEnd + deltaMs, t) - t.durationMs;
+    t.startMs = math.max(0, start);
+    _notify();
+  }
+
+  void updateTitleTrim(String id, {required bool head, required int deltaMs}) {
+    final t = titleById(id);
+    if (t == null) return;
+    if (head) {
+      final start = _snapEdge(_titleStart + deltaMs, t).clamp(0, _titleEnd - 100).toInt();
+      t
+        ..startMs = start
+        ..durationMs = _titleEnd - start;
+    } else {
+      final end = math.max(_titleStart + 100, _snapEdge(_titleEnd + deltaMs, t));
+      t.durationMs = end - t.startMs;
+    }
+    _notify();
+  }
+
+  void endTitleEdit() => _changed();
+
   // ---------------- Pano ----------------
 
   int copySelection() {
@@ -718,7 +829,7 @@ class WorkspaceController extends ChangeNotifier {
     _changed();
   }
 
-  int _snapEdge(int ms, TimelineClip self) {
+  int _snapEdge(int ms, Object? self) {
     if (!_doc.snapping) return ms;
     final threshold = (10 / _doc.pxPerSecond * 1000).round();
     var best = ms;
@@ -739,6 +850,11 @@ class WorkspaceController extends ChangeNotifier {
       if (identical(c, self)) continue;
       check(c.startMs);
       check(c.endMs);
+    }
+    for (final t in _doc.titles) {
+      if (identical(t, self)) continue;
+      check(t.startMs);
+      check(t.endMs);
     }
     return bestDist <= threshold ? best : ms;
   }
@@ -797,7 +913,10 @@ class WorkspaceController extends ChangeNotifier {
 
   // ---------------- Geri al / yinele ----------------
 
-  String _snapshot() => jsonEncode([for (final c in _doc.clips) c.toJson()]);
+  String _snapshot() => jsonEncode({
+        'clips': [for (final c in _doc.clips) c.toJson()],
+        'titles': [for (final t in _doc.titles) t.toJson()],
+      });
 
   void _record() {
     _undo.add(_snapshot());
@@ -806,12 +925,18 @@ class WorkspaceController extends ChangeNotifier {
   }
 
   void _restore(String snapshot) {
-    final decoded = jsonDecode(snapshot) as List;
+    final decoded = jsonDecode(snapshot) as Map;
     _doc.clips
       ..clear()
       ..addAll([
-        for (final item in decoded) TimelineClip.fromJson((item as Map).cast<String, Object?>()),
+        for (final item in decoded['clips'] as List) TimelineClip.fromJson((item as Map).cast<String, Object?>()),
       ]);
+    _doc.titles
+      ..clear()
+      ..addAll([
+        for (final item in decoded['titles'] as List) TitleClip.fromJson((item as Map).cast<String, Object?>()),
+      ]);
+    if (_selectedTitleId != null && titleById(_selectedTitleId!) == null) _selectedTitleId = null;
     _doc.clips.removeWhere((c) => _find(c.assetId) == null);
     _clipSel.removeWhere((id) => clipById(id) == null);
     if (_selectedClipId != null && clipById(_selectedClipId!) == null) _selectedClipId = null;

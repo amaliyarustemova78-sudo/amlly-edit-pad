@@ -5,6 +5,7 @@ import '../../core/format.dart';
 import '../../models/media_asset.dart';
 import '../../state/workspace_controller.dart';
 import '../widgets/common.dart';
+import '../../models/title_clip.dart';
 
 class InspectorPanel extends StatelessWidget {
   const InspectorPanel({
@@ -23,6 +24,14 @@ class InspectorPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final title = controller.focus == FocusArea.timeline ? controller.selectedTitle : null;
+    if (title != null) {
+      return Panel(
+        title: 'Yazı',
+        icon: Icons.text_fields,
+        child: _TitleEditor(key: ValueKey(title.id), controller: controller, title: title),
+      );
+    }
     final asset = controller.inspected;
     return Panel(
       title: 'Denetçi',
@@ -286,6 +295,190 @@ class _ClipControls extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+const List<int> _swatches = [
+  0xFFFFFFFF, 0xFF111111, 0xFFF3E3C3, 0xFFE8C35A, 0xFFE57373, 0xFF81C784, 0xFF64B5F6, 0xFFBA68C8,
+];
+
+/// Seçili yazının metni, boyutu, rengi, kutusu, yazı tipi ve konumu.
+class _TitleEditor extends StatefulWidget {
+  const _TitleEditor({super.key, required this.controller, required this.title});
+
+  final WorkspaceController controller;
+  final TitleClip title;
+
+  @override
+  State<_TitleEditor> createState() => _TitleEditorState();
+}
+
+class _TitleEditorState extends State<_TitleEditor> {
+  late final TextEditingController _text = TextEditingController(text: widget.title.text);
+  final FocusNode _focus = FocusNode();
+
+  WorkspaceController get c => widget.controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (_focus.hasFocus) {
+        c.beginClipEdit();
+      } else {
+        c.endClipEdit();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _set(void Function(TitleClip t) change) => c.editTitle(change, record: true, save: true);
+
+  Widget _label(String text) => Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 6),
+        child: Text(text.toUpperCase(),
+            style: const TextStyle(fontSize: 10.5, letterSpacing: 0.8, color: AppColors.textDisabled, fontWeight: FontWeight.w600)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.title;
+    final hasBg = (t.bgColor >> 24) != 0;
+    return ListView(
+      padding: const EdgeInsets.all(10),
+      children: [
+        TextField(
+          controller: _text,
+          focusNode: _focus,
+          minLines: 2,
+          maxLines: 5,
+          style: const TextStyle(fontSize: 13),
+          decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'Yazını gir'),
+          onChanged: (v) => c.editTitle((t) => t.text = v),
+        ),
+        _label('Boyut'),
+        Slider(
+          value: t.size.clamp(0.02, 0.25).toDouble(),
+          min: 0.02,
+          max: 0.25,
+          onChangeStart: (_) => c.beginClipEdit(),
+          onChanged: (v) => c.editTitle((t) => t.size = v),
+          onChangeEnd: (_) => c.endClipEdit(),
+        ),
+        _label('Renk'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final col in _swatches)
+            GestureDetector(
+              onTap: () => _set((t) => t.color = col),
+              child: Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(
+                  color: Color(col),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: t.color == col ? AppColors.accent : AppColors.border, width: t.color == col ? 2.5 : 1),
+                ),
+              ),
+            ),
+        ]),
+        _label('Stil'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          FilterChip(
+            label: const Text('Kalın', style: TextStyle(fontSize: 12)),
+            selected: t.bold,
+            onSelected: (v) => _set((t) => t.bold = v),
+          ),
+          FilterChip(
+            label: const Text('Gölge', style: TextStyle(fontSize: 12)),
+            selected: t.shadow,
+            onSelected: (v) => _set((t) => t.shadow = v),
+          ),
+          FilterChip(
+            label: const Text('Kutu', style: TextStyle(fontSize: 12)),
+            selected: hasBg,
+            onSelected: (v) => _set((t) => t.bgColor = v ? 0xB3000000 : 0),
+          ),
+        ]),
+        _label('Yazı tipi'),
+        Wrap(spacing: 6, children: [
+          for (final f in const [('sans', 'Düz'), ('serif', 'Tırnaklı'), ('mono', 'Daktilo')])
+            ChoiceChip(
+              label: Text(f.$2, style: const TextStyle(fontSize: 12)),
+              selected: t.font == f.$1,
+              showCheckmark: false,
+              onSelected: (_) => _set((t) => t.font = f.$1),
+            ),
+        ]),
+        _label('Hizalama'),
+        Wrap(spacing: 6, children: [
+          for (final a in const [('left', Icons.format_align_left), ('center', Icons.format_align_center), ('right', Icons.format_align_right)])
+            ChoiceChip(
+              label: Icon(a.$2, size: 16),
+              selected: t.align == a.$1,
+              showCheckmark: false,
+              onSelected: (_) => _set((t) => t.align = a.$1),
+            ),
+        ]),
+        _label('Konum'),
+        const Text('Önizlemede yazıyı parmağınla sürükleyebilir ya da aşağıdan hızlı konum seçebilirsin.',
+            style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: 150,
+          child: GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            mainAxisSpacing: 4,
+            crossAxisSpacing: 4,
+            childAspectRatio: 1.6,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              for (final py in const [0.06, 0.5, 0.92])
+                for (final px in const [0.05, 0.5, 0.95])
+                  GestureDetector(
+                    onTap: () => _set((t) {
+                      t.x = px;
+                      t.y = py;
+                    }),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: (t.x - px).abs() < 0.02 && (t.y - py).abs() < 0.02 ? AppColors.activeBg : AppColors.raised,
+                        borderRadius: BorderRadius.circular(3),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: c.duplicateSelectedTitle,
+              icon: const Icon(Icons.control_point_duplicate, size: 16),
+              label: const Text('Çoğalt'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: c.deleteSelectedTitle,
+              style: OutlinedButton.styleFrom(foregroundColor: AppColors.danger),
+              icon: const Icon(Icons.delete_outline, size: 16),
+              label: const Text('Sil'),
+            ),
+          ),
+        ]),
+      ],
     );
   }
 }

@@ -60,6 +60,9 @@ class _WorkspacePageState extends State<WorkspacePage> {
   bool _onKey(KeyEvent event) {
     if (event is KeyUpEvent) return false;
     if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return false;
+    // Yazı alanına yazarken kısayollar devre dışı (T, E, Boşluk, Delete vb. yazıya gider).
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext != null && focusContext.findAncestorWidgetOfExactType<EditableText>() != null) return false;
     final key = event.logicalKey;
     final kb = HardwareKeyboard.instance;
     final ctrl = kb.isControlPressed || kb.isMetaPressed;
@@ -124,6 +127,10 @@ class _WorkspacePageState extends State<WorkspacePage> {
       LogicalKeyboardKey.delete: () => _deleteSelection(ripple: shift),
       LogicalKeyboardKey.backspace: () => _deleteSelection(ripple: shift),
       LogicalKeyboardKey.keyE: _addSelected,
+      LogicalKeyboardKey.keyT: () {
+        _playback.pause();
+        c.addTitle(shift ? 'altyazi' : 'baslik');
+      },
       LogicalKeyboardKey.comma: () => _place(overwrite: false),
       LogicalKeyboardKey.period: () => _place(overwrite: true),
       LogicalKeyboardKey.keyI: _markIn,
@@ -299,6 +306,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   void _duplicate() {
     _playback.pause();
+    if (c.duplicateSelectedTitle()) return;
     if (c.duplicateSelection() == 0) _toast('Çoğaltılacak klip seçili değil');
   }
 
@@ -362,7 +370,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
 
   Future<void> _export() async {
     _playback.pause();
-    if (c.clips.isEmpty) {
+    if (c.clips.isEmpty && c.titles.isEmpty) {
       _toast('Dışa aktarmak için önce zaman çizelgesine klip ekle');
       return;
     }
@@ -417,6 +425,11 @@ class _WorkspacePageState extends State<WorkspacePage> {
   }
 
   void _deleteSelection({bool ripple = false}) {
+    if (c.selectedTitle != null) {
+      _playback.pause();
+      c.deleteSelectedTitle();
+      return;
+    }
     if (c.focus == FocusArea.timeline) {
       _playback.pause();
       c.deleteSelectedClips(ripple: ripple);
@@ -705,7 +718,7 @@ class _TopBar extends StatelessWidget {
             ),
             const SizedBox(width: 6),
             FilledButton.tonalIcon(
-              onPressed: c.clips.isEmpty ? null : onExport,
+              onPressed: c.clips.isEmpty && c.titles.isEmpty ? null : onExport,
               icon: const Icon(Icons.ios_share, size: 16),
               label: const Text('Dışa aktar'),
               style: FilledButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -781,6 +794,7 @@ class _ShortcutsDialog extends StatelessWidget {
       ("'", 'Giriş-çıkış aralığını çıkar (boşluk kapanır)'),
       ('Delete', 'Seçiliyi sil'),
       ('Shift + Delete', 'Sil ve boşluğu kapat'),
+      ('T / Shift + T', 'Oynatma kafasına başlık / altyazı ekle'),
       ('S', 'Mıknatıs aç / kapat'),
       ('Shift + S', 'Seçili klibin sesini kapat / aç'),
       ('Ctrl + [ / ]', 'Klibi yavaşlat / hızlandır'),

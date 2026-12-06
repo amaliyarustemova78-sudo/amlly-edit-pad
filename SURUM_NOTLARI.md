@@ -1,10 +1,10 @@
-## AmllyEdit Pad v0.5.0: Ses ve hız
+## AmllyEdit Pad v0.6.0: Yazı ve başlıklar
 
-**Yenilikler** (zaman çizelgesinde bir klip seç; ayarlar Denetçi panelinde)
-- **Ses seviyesi:** Klip başına %0–200. %100'ün üstü dışa aktarmada uygulanır.
-- **Sesi kapat:** Hoparlör düğmesi ya da **Shift+S**.
-- **Hız:** 0,25x – 4x arası yavaş ya da hızlı çekim, kısayolu **Ctrl+[ / Ctrl+]**. Klibin süresi hıza göre değişir ve sonraki klipler kendiliğinden kayar.
-- **Sesi ayır (Ctrl+Shift+D):** Videonun sesini A1 kanalına ayrı bir klip olarak çıkarır, görüntüdeki sesi kapatır. Böylece sesi görüntüden bağımsız kesip taşıyabilirsin.
-- **Çoklu seçim:** Birden fazla klip seçiliyse ayarlar hepsine birlikte uygulanır.
-- Zaman çizelgesindeki klipler hız, sessiz ve ses seviyesi bilgisini gösterir.
-- Önizleme ve dışa aktarma aynı ayarları kullanır.
+**Yenilikler**
+- **Yazı kanalı (T1):** Zaman çizelgesinin en üstünde yazılar için ayrı bir kanal var. Yazılar videonun üstünde görünür. Kanalda sürükleyerek taşınır, kenarlarındaki tutamaçlarla uzatılıp kısaltılır.
+- **Hazır şablonlar** (zaman çizelgesindeki **T** düğmesi): Başlık, Altyazı, Alt bant (isim/unvan, yarı saydam kutulu), Düğün yazısı (tırnaklı yazı tipi, şampanya rengi) ve Kutulu yazı.
+- **Kısayollar:** **T** oynatma kafasına başlık, **Shift+T** altyazı ekler. Seçili yazıyı **Delete** siler, **Ctrl+D** çoğaltır.
+- **Yazı düzenleme (Denetçi):** Metin (birden fazla satır), boyut, 8 hazır renk, kalın, gölge, arka plan kutusu, yazı tipi (düz / tırnaklı / daktilo), hizalama ve 9 noktalı hızlı konum.
+- **Önizlemede sürükle:** Yazıyı Program monitöründe parmakla tutup istediğin yere taşı.
+- **Dışa aktarma:** Yazılar videoya, önizlemede görünen konum ve ölçülerle işlenir. Yalnızca yazıdan oluşan bir kurgu bile (siyah zemin üstüne) dışa aktarılabilir.
+- Yazı alanına yazı yazarken klavye kısayolları devre dışı kalır.

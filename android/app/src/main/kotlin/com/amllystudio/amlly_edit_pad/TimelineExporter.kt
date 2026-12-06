@@ -20,7 +20,10 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
@@ -81,12 +84,22 @@ class TimelineExporter(
         val effects = Effects(emptyList<AudioProcessor>(), videoEffects)
         val black = blackFrame()
 
+        val renderer = TitleRenderer(width, height)
         val videoItems = video.map { seg ->
+            @Suppress("UNCHECKED_CAST")
+            val titles = seg["titles"] as? List<Map<String, Any?>>
+            val segEffects: List<Effect> = if (titles.isNullOrEmpty()) {
+                videoEffects
+            } else {
+                val overlay: TextureOverlay = BitmapOverlay.createStaticBitmapOverlay(renderer.render(titles))
+                videoEffects + OverlayEffect(listOf(overlay))
+            }
+            val itemEffects = if (titles.isNullOrEmpty()) effects else Effects(emptyList<AudioProcessor>(), segEffects)
             when (seg["type"]) {
-                "gap" -> imageItem(Uri.fromFile(black), "image/png", seg.long("durationMs"), fps, effects)
+                "gap" -> imageItem(Uri.fromFile(black), "image/png", seg.long("durationMs"), fps, itemEffects)
                 "image" -> imageItem(Uri.parse(seg["uri"] as String), seg["mime"] as? String ?: "image/jpeg",
-                    seg.long("durationMs"), fps, effects)
-                else -> editedClip(seg, videoEffects, removeVideo = false)
+                    seg.long("durationMs"), fps, itemEffects)
+                else -> editedClip(seg, segEffects, removeVideo = false)
             }
         }
         val sequences = mutableListOf(
