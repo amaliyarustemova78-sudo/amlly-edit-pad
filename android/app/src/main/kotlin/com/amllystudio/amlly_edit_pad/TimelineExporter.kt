@@ -143,6 +143,8 @@ class TimelineExporter(
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
             .setEncoderFactory(encoder)
+            // Varsayılan 10 sn; tablet ağır bir bölümü (4K, çok katman, eğri hız) kodlarken yanlışlıkla kesilmesin.
+            .setMaxDelayBetweenMuxerSamplesMs(60_000)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     finishSuccess(target, exportResult)
@@ -157,7 +159,13 @@ class TimelineExporter(
                     transformer = null
                     target.delete()
                     if (!cancelled) {
-                        onFail("${exportException.errorCodeName}: ${exportException.message ?: ""}".trim())
+                        // Media3'ün iç ayrıntısı (DebugTrace dahil) teşhis için ekrana taşınır.
+                        val detail = generateSequence<Throwable>(exportException.cause) { it.cause }
+                            .mapNotNull { it.message }
+                            .firstOrNull()
+                            ?.take(1200)
+                        val head = "${exportException.errorCodeName}: ${exportException.message ?: ""}".trim()
+                        onFail(if (detail.isNullOrBlank()) head else "$head\n\n$detail")
                     }
                 }
             })

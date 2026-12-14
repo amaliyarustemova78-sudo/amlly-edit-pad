@@ -26,6 +26,7 @@ class _ExportDialogState extends State<ExportDialog> {
   double _fps = 30;
   int _quality = 1;
   bool _onlyMarked = false;
+  bool _skipLeadingGap = true;
   ExportResultInfo? _result;
   String? _error;
   final Stopwatch _clock = Stopwatch();
@@ -59,7 +60,23 @@ class _ExportDialogState extends State<ExportDialog> {
     super.dispose();
   }
 
-  (int, int) get _range => _onlyMarked && _hasMarks ? (c.programIn!, c.programOut!) : (0, c.timelineEndMs);
+  /// Zaman çizelgesindeki ilk içeriğin (klip ya da yazı) başladığı an.
+  int get _firstContentMs {
+    var first = c.timelineEndMs;
+    for (final clip in c.clips) {
+      if (clip.startMs < first) first = clip.startMs;
+    }
+    for (final t in c.titles) {
+      if (t.startMs < first) first = t.startMs;
+    }
+    return first;
+  }
+
+  (int, int) get _range {
+    if (_onlyMarked && _hasMarks) return (c.programIn!, c.programOut!);
+    final start = _skipLeadingGap ? _firstContentMs : 0;
+    return (start, c.timelineEndMs);
+  }
 
   int get _bitrate {
     final (w, h) = outputSize(c.project.aspect, _shortSide);
@@ -202,7 +219,15 @@ class _ExportDialogState extends State<ExportDialog> {
           ],
         );
       case _Phase.failed:
-        return SelectableText(_error ?? 'Bilinmeyen hata', style: const TextStyle(fontSize: 13, color: AppColors.danger));
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              _error ?? 'Bilinmeyen hata',
+              style: const TextStyle(fontSize: 12, color: AppColors.danger, height: 1.35),
+            ),
+          ),
+        );
     }
   }
 
@@ -240,6 +265,17 @@ class _ExportDialogState extends State<ExportDialog> {
             selected: _quality,
             onSelected: (v) => setState(() => _quality = v),
           ),
+          if (_firstContentMs >= 500 && !(_onlyMarked && _hasMarks))
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _skipLeadingGap,
+              onChanged: (v) => setState(() => _skipLeadingGap = v),
+              title: Text(
+                'Baştaki boşluğu çıkar (${formatDuration(_firstContentMs)} siyah ekran)',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
           if (_hasMarks)
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
